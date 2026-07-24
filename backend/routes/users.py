@@ -1,15 +1,9 @@
 from fastapi import APIRouter, HTTPException
-
 from database import get_connection
-
 router = APIRouter(tags=["users"])
-
-
-
 
 @router.get("/get_users")
 def get_users():
-
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
@@ -19,7 +13,6 @@ def get_users():
             """
         )
         rows = cur.fetchall()
-
     if not rows:
         raise HTTPException(status_code=404, detail="Users not found.")
 
