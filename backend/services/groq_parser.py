@@ -42,3 +42,4 @@ def parse_resume(masked_text: str) -> ResumeAnalysis:
         raise ValueError("Groq returned an empty response")
 
     return ResumeAnalysis.model_validate_json(content)
+
