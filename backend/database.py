@@ -45,14 +45,21 @@ def initialize_database():
 
             resume_text TEXT,
 
+            skills JSONB,
+
+            companies JSONB,
+
+            number_of_companies INT,
+
+            graduation_year INT,
+
+            years_of_experience INT,
+
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 
         );""")
 
-        cur.execute("""
-        ALTER TABLE resumes
-        ADD COLUMN IF NOT EXISTS user_id INT REFERENCES users(U_id);
-        """)
+        
 
         cur.execute("""
         CREATE TABLE IF NOT EXISTS job_descriptions(

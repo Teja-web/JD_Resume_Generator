@@ -6,3 +6,4 @@ python-dotenv
 python-multipart
 PyPDF2
 python-docx
+groq

@@ -4,11 +4,11 @@ import uuid
 from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from database import get_connection
-from resume_parse import extract_text
+from services.resume_parse import extract_text
 
 router = APIRouter(tags=["job_descriptions"])
 
-UPLOAD_FOLDER = Path(__file__).resolve().parents[1] / "uploads" / "job_descriptions"
+UPLOAD_FOLDER = Path(__file__).resolve().parents[1] / "uploads" / "jds"
 
 UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
 
