@@ -61,7 +61,7 @@ async def add_job_description(file: UploadFile = File(...)):
         jd_id = cur.fetchone()[0]
     return {
         "message": "Jobdescription uploaded successfully.",
-        "resume_id": jd_id
+        "jd_id": jd_id
     }
 
 

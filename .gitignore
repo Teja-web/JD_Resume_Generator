@@ -4,3 +4,7 @@ __pycache__
 .idea
 .agents
 __init__.py
+frontend/node_modules
+frontend/.next
+frontend/.env*
+!frontend/.env.local.example

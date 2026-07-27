@@ -7,13 +7,16 @@ from typing import BinaryIO
 from config import BASE_DIR, UPLOAD_FOLDER
 from schemas import ResumeUploadResponse
 from services.experience_calculator import calculate_years_of_experience
-from services.groq_parser import parse_resume
+from services.groq_parser import parse_optimized_resume, parse_resume
 from services.pii_masking import mask_pii
 from services.regex_extractor import extract_personal_details
 from services.resume_parse import extract_text
 from services.resume_repository import (
     delete_resume as delete_resume_record,
+    get_job_description_text,
     get_resume as get_resume_record,
+    get_resume_source,
+    link_resume_to_job_description,
     list_resumes as list_resume_records,
     save_resume,
 )
@@ -62,6 +65,7 @@ def process_resume_upload(
             file_name=original_name,
             file_path=file_path,
             resume_text=resume_text,
+            masked_text=masked_text,
             details=details,
             analysis=analysis,
             years_of_experience=years_of_experience,
@@ -79,6 +83,28 @@ def process_resume_upload(
 
 def get_resume(resume_id: int) -> dict | None:
     return get_resume_record(resume_id)
+
+
+def optimize_resume(resume_id: int, job_descrption_id: int):
+    source = get_resume_source(resume_id)
+    if source is None:
+        raise InvalidResumeError("Resume not found or has no extracted text")
+
+    job_description = get_job_description_text(job_descrption_id)
+    if job_description is None:
+        raise InvalidResumeError("Job description not found or has no extracted text")
+
+    _, user_id, masked_text = source
+    analysis = parse_optimized_resume(masked_text, job_description)
+
+    link_resume_to_job_description(
+        resume_id=resume_id,
+        user_id=user_id,
+        job_descrption_id=job_descrption_id,
+        optimized_resume=analysis,
+    )
+
+    return analysis
 
 
 def list_resumes() -> list[dict]:

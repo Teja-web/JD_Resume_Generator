@@ -1,0 +1,75 @@
+{
+
+  "header": {
+
+    "name": "NAME", 
+
+    "address": "ADDRESS", 
+
+    "email": "EMAIL", 
+
+    "phone": "PHONE" 
+
+  },
+
+  "education": {
+
+    "university": "",
+
+    "degree": "",
+
+    "gpa": "",
+
+    "graduation_date": "",
+
+    "coursework": []
+
+  },
+
+  "experience": [
+
+    {
+
+      "organization": "",
+
+      "position": "",
+
+      "start_date": "",
+
+      "end_date": "",
+
+      "bullets": []
+
+    }
+
+  ],
+
+  "projects": [
+
+    {
+
+      "name": "",
+
+      "deployment": "",
+
+      "description": "",
+
+      "bullets": []
+
+    }
+
+  ],
+
+  "skills": {
+
+    "technical": [],
+
+    "languages": [],
+
+    "laboratory": [],
+
+    "interests": []
+
+  }
+
+}

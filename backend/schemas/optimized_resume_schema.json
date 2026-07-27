@@ -1,0 +1,113 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "header",
+    "education",
+    "experience",
+    "projects",
+    "skills"
+  ],
+  "properties": {
+    "header": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "address", "email", "phone"],
+      "properties": {
+        "name": {"type": "string"},
+        "address": {"type": "string"},
+        "email": {"type": "string"},
+        "phone": {"type": "string"}
+      }
+    },
+    "education": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "school",
+        "university",
+        "degree",
+        "gpa",
+        "graduation_date",
+        "coursework",
+        "thesis"
+      ],
+      "properties": {
+        "school": {"type": "string"},
+        "university": {"type": "string"},
+        "degree": {"type": "string"},
+        "gpa": {"type": "string"},
+        "graduation_date": {"type": "string"},
+        "thesis":{"type":"string"},
+        "coursework": {
+          "type": "array",
+          "items": {"type": "string"}
+        }
+      }
+    },
+    "experience": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "organization",
+          "position",
+          "start_date",
+          "end_date",
+          "bullets"
+        ],
+        "properties": {
+          "organization": {"type": "string"},
+          "position": {"type": "string"},
+          "start_date": {"type": "string"},
+          "end_date": {"type": "string"},
+          "bullets": {
+            "type": "array",
+            "items": {"type": "string"}
+          }
+        }
+      }
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "deployment", "description", "bullets"],
+        "properties": {
+          "name": {"type": "string"},
+          "deployment": {"type": "string"},
+          "description": {"type": "string"},
+          "bullets": {
+            "type": "array",
+            "items": {"type": "string"}
+          }
+        }
+      }
+    },
+    "skills": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["technical", "languages", "laboratory", "interests"],
+      "properties": {
+        "technical": {
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "languages": {
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "laboratory": {
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "interests": {
+          "type": "array",
+          "items": {"type": "string"}
+        }
+      }
+    }
+  }
+}

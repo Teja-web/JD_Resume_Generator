@@ -14,9 +14,7 @@ def extract_text(filepath):
     elif extension == ".docx":
         doc = Document(filepath)
         text = ""
-        
-
-       
+             
         full_text = []
 
         for para in doc.paragraphs:

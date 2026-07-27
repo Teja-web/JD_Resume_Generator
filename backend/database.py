@@ -45,6 +45,8 @@ def initialize_database():
 
             resume_text TEXT,
 
+            masked_text TEXT,
+
             skills JSONB,
 
             companies JSONB,
@@ -59,7 +61,10 @@ def initialize_database():
 
         );""")
 
-        
+        cur.execute("""
+        ALTER TABLE resumes
+        ADD COLUMN IF NOT EXISTS masked_text TEXT;
+        """)
 
         cur.execute("""
         CREATE TABLE IF NOT EXISTS job_descriptions(
@@ -75,5 +80,26 @@ def initialize_database():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 
         );
+        """)
+
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS resume_job_descriptions(
+
+            resume_id INT NOT NULL REFERENCES resumes(id) ON DELETE CASCADE,
+
+            user_id INT NOT NULL REFERENCES users(U_id) ON DELETE CASCADE,
+
+            job_descrption_id INT NOT NULL REFERENCES job_descriptions(id) ON DELETE CASCADE,
+
+            optimized_resume JSONB,
+
+            PRIMARY KEY (resume_id, job_descrption_id)
+
+        );
+        """)
+
+        cur.execute("""
+        ALTER TABLE resume_job_descriptions
+        ADD COLUMN IF NOT EXISTS optimized_resume JSONB;
         """)
     print("Database Initialized")

@@ -1,12 +1,13 @@
 from pathlib import Path
 from psycopg.types.json import Jsonb
 from database import get_connection
-from schemas import PersonalDetails, ResumeAnalysis
+from schemas import OptimizedResume, PersonalDetails, ResumeAnalysis
 def save_resume(
     *,
     file_name: str,
     file_path: Path,
     resume_text: str,
+    masked_text: str,
     details: PersonalDetails,
     analysis: ResumeAnalysis,
     years_of_experience: int,
@@ -24,11 +25,12 @@ def save_resume(
 
         cur.execute(
             """
-            INSERT INTO resumes (user_id, file_name, file_path, resume_text)
-            VALUES (%s, %s, %s, %s)
+            INSERT INTO resumes
+                (user_id, file_name, file_path, resume_text, masked_text)
+            VALUES (%s, %s, %s, %s, %s)
             RETURNING id;
             """,
-            (user_id, file_name, str(file_path), resume_text),
+            (user_id, file_name, str(file_path), resume_text, masked_text),
         )
         resume_id = cur.fetchone()[0]
 
@@ -53,6 +55,69 @@ def save_resume(
         )
 
     return resume_id
+
+
+def get_resume_source(resume_id: int) -> tuple[int, int, str] | None:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, user_id, masked_text
+            FROM resumes
+            WHERE id = %s;
+            """,
+            (resume_id,),
+        )
+        row = cur.fetchone()
+
+    if row is None or not row[2]:
+        return None
+
+    return row[0], row[1], row[2]
+
+
+def get_job_description_text(job_descrption_id: int) -> str | None:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT jd_text
+            FROM job_descriptions
+            WHERE id = %s;
+            """,
+            (job_descrption_id,),
+        )
+        row = cur.fetchone()
+
+    return row[0] if row and row[0] else None
+
+
+def link_resume_to_job_description(
+    *,
+    resume_id: int,
+    user_id: int,
+    job_descrption_id: int,
+    optimized_resume: OptimizedResume,
+) -> None:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO resume_job_descriptions
+                (resume_id, user_id, job_descrption_id, optimized_resume)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (resume_id, job_descrption_id)
+            DO UPDATE SET optimized_resume = EXCLUDED.optimized_resume;
+            """,
+            (
+                resume_id,
+                user_id,
+                job_descrption_id,
+                Jsonb(
+                    optimized_resume.model_dump(
+                        exclude_none=True,
+                        exclude_defaults=True,
+                    )
+                ),
+            ),
+        )
 
 def get_resume(resume_id: int) -> dict | None:
     with get_connection() as conn, conn.cursor() as cur:
