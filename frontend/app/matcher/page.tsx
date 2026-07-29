@@ -1,0 +1,57 @@
+"use client";
+import { useEffect, useMemo, useState } from "react";
+import { motion } from "framer-motion";
+import { AlertCircle, BriefcaseBusiness, CheckCircle2, ChevronRight, FileText, Loader2, Search, Trash2, Users, XCircle } from "lucide-react";
+import { toast } from "sonner";
+import { api } from "@/lib/api";
+import type { DerivedCandidate, JobDescriptionSummary, MatchResponse, ResumeDetail, ResumeSummary } from "@/lib/types";
+import { PageHeader } from "@/components/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Progress } from "@/components/ui/progress";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+
+function normalize(value: string) { return value.toLowerCase().replace(/[._-]/g, " ").replace(/\s+/g, " ").trim(); }
+function compareSkills(required: string[], skills: string[]) { const normalized = new Set(skills.map(normalize)); return required.filter((skill) => normalized.has(normalize(skill)) || skills.some((candidate) => normalize(candidate).includes(normalize(skill)) || normalize(skill).includes(normalize(candidate)))); }
+
+export default function MatcherPage() {
+  const [jds, setJds] = useState<JobDescriptionSummary[]>([]);
+  const [resumes, setResumes] = useState<ResumeSummary[]>([]);
+  const [jdId, setJdId] = useState("");
+  const [response, setResponse] = useState<MatchResponse | null>(null);
+  const [candidates, setCandidates] = useState<DerivedCandidate[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [matching, setMatching] = useState(false);
+  const [error, setError] = useState("");
+  const [detail, setDetail] = useState<ResumeDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [query, setQuery] = useState("");
+
+  useEffect(() => { Promise.all([api.getJds(), api.getResumes()]).then(([jdData, resumeData]) => { setJds(jdData); setResumes(resumeData); }).catch((err) => setError(err instanceof Error ? err.message : "Could not load your library.")).finally(() => setLoading(false)); }, []);
+
+  async function runMatch() {
+    if (!jdId) { setError("Choose a job description to start matching."); return; }
+    setError(""); setMatching(true); setResponse(null); setCandidates([]);
+    try {
+      const match = await api.matchResumes(Number(jdId));
+      const freshResumes = await api.getResumes();
+      const required = match.required_skills || [];
+      const yesMap = new Map(match.matching_resumes.map((candidate) => [candidate.id, candidate]));
+      const derived = freshResumes.map((resume) => { const matchedSkills = compareSkills(required, yesMap.get(resume.id)?.skills || resume.skills || []); const missingSkills = required.filter((skill) => !matchedSkills.includes(skill)); const qualified = matchedSkills.length >= match.threshold; return { ...resume, matchedSkills, missingSkills, matchPercent: required.length ? Math.round((matchedSkills.length / required.length) * 100) : 0, qualified }; });
+      setResponse(match); setResumes(freshResumes); setCandidates(derived); toast.success(`Scanned ${freshResumes.length} candidate${freshResumes.length === 1 ? "" : "s"}`);
+    } catch (err) { setError(err instanceof Error ? err.message : "Matching failed"); toast.error("Could not run candidate match"); }
+    finally { setMatching(false); }
+  }
+  async function viewResume(id: number) { setDetailLoading(true); try { setDetail(await api.getResume(id)); } catch (err) { toast.error(err instanceof Error ? err.message : "Could not load resume"); } finally { setDetailLoading(false); } }
+  async function removeResume(id: number) { if (!window.confirm("Remove this resume from your library?")) return; try { await api.deleteResume(id); setResumes((current) => current.filter((resume) => resume.id !== id)); setCandidates((current) => current.filter((resume) => resume.id !== id)); toast.success("Resume removed"); } catch (err) { toast.error(err instanceof Error ? err.message : "Could not remove resume"); } }
+  const visibleCandidates = useMemo(() => candidates.filter((candidate) => candidate.file_name.toLowerCase().includes(query.toLowerCase()) || candidate.skills.some((skill) => skill.toLowerCase().includes(query.toLowerCase()))), [candidates, query]);
+  const qualified = candidates.filter((candidate) => candidate.qualified).length;
+  const average = candidates.length ? Math.round(candidates.reduce((sum, candidate) => sum + candidate.matchPercent, 0) / candidates.length) : 0;
+  return <div className="page-wrap"><PageHeader eyebrow="Candidate matcher" title="Find the people behind the keywords." description="Choose a role brief and get a transparent shortlist with skill coverage, gaps, and a clear qualification signal." action="Add a role" actionHref="/job-descriptions/upload" /><Card className="mb-6"><CardContent className="flex flex-col gap-4 p-5 md:flex-row md:items-end"><div className="min-w-0 flex-1 space-y-2"><label className="text-sm font-medium">Role brief</label>{loading ? <Skeleton className="h-11 w-full" /> : <Select value={jdId} onValueChange={setJdId}><SelectTrigger><SelectValue placeholder="Select a stored job description" /></SelectTrigger><SelectContent>{jds.length ? jds.map((jd) => <SelectItem key={jd.id} value={String(jd.id)}>{jd.file_name}</SelectItem>) : <SelectItem value="empty" disabled>No job descriptions yet</SelectItem>}</SelectContent></Select>}</div><Button size="lg" onClick={runMatch} disabled={matching || loading || !jdId}>{matching ? <><Loader2 className="h-4 w-4 animate-spin" />Scanning candidates...</> : <><Search className="h-4 w-4" />Run match</>}</Button></CardContent>{error && <p className="px-5 pb-5 text-sm text-rose-500">{error}</p>}</Card>{response && <><div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><Metric icon={Users} label="Candidates scanned" value={String(candidates.length)} /><Metric icon={CheckCircle2} label="Qualified" value={String(qualified)} accent="success" /><Metric icon={BriefcaseBusiness} label="Average match" value={`${average}%`} /><Metric icon={Search} label="Required skills" value={String(response.required_skills.length)} /></div><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><p className="section-label">Candidate results</p><h2 className="mt-1 text-xl font-semibold tracking-tight">{qualified} qualified for this role</h2></div><div className="flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2"><Search className="h-4 w-4 text-muted-foreground" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search candidates" className="w-36 bg-transparent text-sm outline-none placeholder:text-muted-foreground" /></div></div>{visibleCandidates.length ? <div className="grid gap-4 lg:grid-cols-2">{visibleCandidates.map((candidate, index) => <CandidateCard key={candidate.id} candidate={candidate} index={index} onView={() => viewResume(candidate.id)} onDelete={() => removeResume(candidate.id)} />)}</div> : <div className="empty-state"><div><XCircle className="mx-auto mb-3 h-7 w-7 text-muted-foreground" /><p className="text-sm font-semibold">No candidate matches this search</p><p className="mt-1 text-xs text-muted-foreground">Try a different name or skill.</p></div></div>}</>}{!response && <div className="empty-state"><div><span className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Search className="h-5 w-5" /></span><p className="text-sm font-semibold">Choose a role to begin</p><p className="mt-1 max-w-xs text-xs leading-5 text-muted-foreground">SimplePod will compare the role&apos;s required skills with every resume in your library.</p></div></div>}<Dialog open={Boolean(detail) || detailLoading} onOpenChange={(open) => !open && setDetail(null)}><DialogContent><DialogHeader><DialogTitle>{detail?.file_name || "Candidate resume"}</DialogTitle><DialogDescription>{detail ? `${detail.skills.length} skills · ${detail.years_of_experience ?? 0} years experience` : "Loading candidate details..."}</DialogDescription></DialogHeader>{detailLoading ? <Skeleton className="h-36 w-full" /> : detail ? <div className="max-h-80 overflow-y-auto rounded-xl border border-border bg-muted/20 p-4 text-sm leading-6 text-muted-foreground">{detail.resume_text || "No extracted text available."}</div> : null}</DialogContent></Dialog></div>;
+}
+
+function Metric({ icon: Icon, label, value, accent }: { icon: typeof Users; label: string; value: string; accent?: "success" }) { return <Card className="stat-card"><Icon className={`mb-4 h-4 w-4 ${accent ? "text-emerald-500" : "text-primary"}`} /><div className="metric-number">{value}</div><p className="mt-1 text-xs text-muted-foreground">{label}</p></Card>; }
+function CandidateCard({ candidate, index, onView, onDelete }: { candidate: DerivedCandidate; index: number; onView: () => void; onDelete: () => void }) { return <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * .05 }}><Card className="h-full p-5 transition-transform hover:-translate-y-1"><div className="flex items-start justify-between gap-3"><div className="flex min-w-0 items-center gap-3"><span className="file-icon"><FileText className="h-4 w-4" /></span><div className="min-w-0"><h3 className="truncate text-sm font-semibold">{candidate.file_name}</h3><p className="mt-1 text-xs text-muted-foreground">{candidate.years_of_experience ?? 0} years experience · {candidate.companies.length} companies</p></div></div><Badge variant={candidate.qualified ? "success" : "danger"}>{candidate.qualified ? "YES" : "NO"}</Badge></div><div className="mt-5 flex items-end justify-between"><div><p className="section-label">Skill match</p><p className="mt-1 text-3xl font-semibold tracking-tight">{candidate.matchPercent}%</p></div><span className="text-xs text-muted-foreground">{candidate.matchedSkills.length} of {candidate.matchedSkills.length + candidate.missingSkills.length} skills</span></div><Progress className="mt-3" value={candidate.matchPercent} aria-label={`${candidate.file_name} match percentage`} /><div className="mt-5 grid gap-3 sm:grid-cols-2"><div><p className="mb-2 text-xs font-semibold text-foreground">Matched</p><div className="flex flex-wrap gap-1.5">{candidate.matchedSkills.length ? candidate.matchedSkills.map((skill) => <Badge key={skill} variant="success">{skill}</Badge>) : <span className="text-xs text-muted-foreground">None yet</span>}</div></div><div><p className="mb-2 text-xs font-semibold text-foreground">Missing</p><div className="flex flex-wrap gap-1.5">{candidate.missingSkills.length ? candidate.missingSkills.map((skill) => <Badge key={skill} variant="outline">{skill}</Badge>) : <span className="text-xs text-emerald-600 dark:text-emerald-400">Full coverage</span>}</div></div></div><div className="mt-5 flex justify-between border-t border-border/70 pt-3"><Button variant="ghost" size="sm" onClick={onDelete} className="text-muted-foreground hover:text-rose-500"><Trash2 className="h-3.5 w-3.5" />Remove</Button><Button variant="outline" size="sm" onClick={onView}>View resume<ChevronRight className="h-3.5 w-3.5" /></Button></div></Card></motion.div>; }

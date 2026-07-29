@@ -1,0 +1,80 @@
+export type ResumeSummary = {
+  id: number;
+  file_name: string;
+  created_at: string;
+  skills: string[];
+  companies: string[];
+  graduation_year?: number | null;
+  number_of_companies?: number | null;
+  years_of_experience?: number | null;
+  match: "YES" | "NO" | string;
+};
+
+export type ResumeDetail = ResumeSummary & {
+  file_path: string;
+  resume_text: string;
+};
+
+export type JobDescriptionSummary = {
+  id: number;
+  file_name: string;
+  created_at: string;
+};
+
+export type UploadResponse = {
+  message: string;
+  resume_id?: number;
+  jd_id?: number;
+};
+
+export type OptimizedResume = {
+  header?: { name?: string; address?: string; email?: string; phone?: string };
+  education?: {
+    school: string;
+    university: string;
+    degree: string;
+    gpa: string;
+    graduation_date: string;
+    thesis: string;
+    coursework?: string[];
+  };
+  experience?: Array<{
+    organization: string;
+    position: string;
+    start_date: string;
+    end_date: string;
+    bullets?: string[];
+  }>;
+  projects?: Array<{
+    name: string;
+    deployment: string;
+    description: string;
+    bullets?: string[];
+  }>;
+  skills?: {
+    technical?: string[];
+    languages?: string[];
+    laboratory?: string[];
+    interests?: string[];
+  };
+};
+
+export type MatchResponse = {
+  job_descrption_id: number;
+  required_skills: string[];
+  threshold: number;
+  matching_resumes: Array<{
+    id: number;
+    file_name: string;
+    match: string;
+    matched_skills: number;
+    skills: string[];
+  }>;
+};
+
+export type DerivedCandidate = ResumeSummary & {
+  matchedSkills: string[];
+  missingSkills: string[];
+  matchPercent: number;
+  qualified: boolean;
+};
