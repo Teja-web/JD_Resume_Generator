@@ -57,6 +57,8 @@ def initialize_database():
 
             years_of_experience INT,
 
+            "match" VARCHAR(3) DEFAULT 'NO',
+
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 
         );""")
@@ -64,6 +66,11 @@ def initialize_database():
         cur.execute("""
         ALTER TABLE resumes
         ADD COLUMN IF NOT EXISTS masked_text TEXT;
+        """)
+
+        cur.execute("""
+        ALTER TABLE resumes
+        ADD COLUMN IF NOT EXISTS "match" VARCHAR(3) DEFAULT 'NO';
         """)
 
         cur.execute("""

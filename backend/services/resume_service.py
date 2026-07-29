@@ -5,7 +5,11 @@ from pathlib import Path
 from typing import BinaryIO
 
 from config import BASE_DIR, UPLOAD_FOLDER
-from schemas import ResumeUploadResponse
+from schemas import (
+    JDResumeMatchResponse,
+    ResumeMatchResult,
+    ResumeUploadResponse,
+)
 from services.experience_calculator import calculate_years_of_experience
 from services.groq_parser import parse_optimized_resume, parse_resume
 from services.pii_masking import mask_pii
@@ -14,12 +18,17 @@ from services.resume_parse import extract_text
 from services.resume_repository import (
     delete_resume as delete_resume_record,
     get_job_description_text,
+    get_matching_resume_records,
     get_resume as get_resume_record,
+    get_optimized_resume,
     get_resume_source,
     link_resume_to_job_description,
     list_resumes as list_resume_records,
     save_resume,
+    update_resume_match,
 )
+from services.resume_renderer import render_resume_docx, render_resume_pdf
+from services.skill_matching import extract_required_skills, matched_skills
 
 
 class InvalidResumeError(ValueError):
@@ -105,6 +114,81 @@ def optimize_resume(resume_id: int, job_descrption_id: int):
     )
 
     return analysis
+
+
+def match_resumes_to_job_description(
+    job_descrption_id: int,
+) -> JDResumeMatchResponse:
+    job_description = get_job_description_text(job_descrption_id)
+    if job_description is None:
+        raise InvalidResumeError("Job description not found or has no extracted text")
+
+    resumes = list_resume_records()
+    known_skills = [
+        skill
+        for resume in resumes
+        for skill in resume.get("skills", [])
+    ]
+    required_skills = extract_required_skills(job_description, known_skills)
+    matched_counts: dict[int, int] = {}
+
+    for resume in resumes:
+        resume_matches = matched_skills(required_skills, resume.get("skills", []))
+        match = "YES" if len(resume_matches) >= 3 else "NO"
+        matched_counts[resume["id"]] = len(resume_matches)
+        update_resume_match(resume["id"], match)
+
+    matching_resumes = [
+        ResumeMatchResult(
+            id=resume["id"],
+            file_name=resume["file_name"],
+            match=resume["match"],
+            matched_skills=matched_counts.get(resume["id"], 0),
+            skills=resume.get("skills", []),
+        )
+        for resume in get_matching_resume_records()
+    ]
+
+    return JDResumeMatchResponse(
+        job_descrption_id=job_descrption_id,
+        required_skills=required_skills,
+        threshold=3,
+        matching_resumes=matching_resumes,
+    )
+
+
+def generate_optimized_resume_pdf(
+    resume_id: int,
+    job_descrption_id: int,
+):
+    optimized_resume = get_optimized_resume(resume_id, job_descrption_id)
+    if optimized_resume is None:
+        raise InvalidResumeError(
+            "No optimized resume exists for this resume and job description"
+        )
+
+    return render_resume_pdf(
+        resume_id=resume_id,
+        job_description_id=job_descrption_id,
+        optimized_resume=optimized_resume,
+    )
+
+
+def generate_optimized_resume_docx(
+    resume_id: int,
+    job_descrption_id: int,
+):
+    optimized_resume = get_optimized_resume(resume_id, job_descrption_id)
+    if optimized_resume is None:
+        raise InvalidResumeError(
+            "No optimized resume exists for this resume and job description"
+        )
+
+    return render_resume_docx(
+        resume_id=resume_id,
+        job_description_id=job_descrption_id,
+        optimized_resume=optimized_resume,
+    )
 
 
 def list_resumes() -> list[dict]:

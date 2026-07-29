@@ -6,4 +6,6 @@ python-dotenv
 python-multipart
 PyPDF2
 python-docx
+docxtpl
+docx2pdf
 groq

@@ -86,6 +86,25 @@ class ResumeOptimizationRequest(BaseModel):
     job_descrption_id: int
 
 
+class JDResumeMatchRequest(BaseModel):
+    job_descrption_id: int
+
+
+class ResumeMatchResult(BaseModel):
+    id: int
+    file_name: str
+    match: str
+    matched_skills: int
+    skills: list[str] = Field(default_factory=list)
+
+
+class JDResumeMatchResponse(BaseModel):
+    job_descrption_id: int
+    required_skills: list[str] = Field(default_factory=list)
+    threshold: int
+    matching_resumes: list[ResumeMatchResult] = Field(default_factory=list)
+
+
 class ResumeUploadResponse(BaseModel):
     message: str
     resume_id: int
@@ -100,6 +119,7 @@ class ResumeSummary(BaseModel):
     graduation_year: int | None = None
     number_of_companies: int | None = None
     years_of_experience: int | None = None
+    match: str = "NO"
 
 
 class ResumeDetail(ResumeSummary):

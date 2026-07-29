@@ -90,6 +90,14 @@ def get_job_description_text(job_descrption_id: int) -> str | None:
     return row[0] if row and row[0] else None
 
 
+def update_resume_match(resume_id: int, match: str) -> None:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            'UPDATE resumes SET "match" = %s WHERE id = %s;',
+            (match, resume_id),
+        )
+
+
 def link_resume_to_job_description(
     *,
     resume_id: int,
@@ -119,13 +127,34 @@ def link_resume_to_job_description(
             ),
         )
 
+
+def get_optimized_resume(
+    resume_id: int,
+    job_descrption_id: int,
+) -> OptimizedResume | None:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT optimized_resume
+            FROM resume_job_descriptions
+            WHERE resume_id = %s AND job_descrption_id = %s;
+            """,
+            (resume_id, job_descrption_id),
+        )
+        row = cur.fetchone()
+
+    if row is None or not row[0]:
+        return None
+    return OptimizedResume.model_validate(row[0])
+
+
 def get_resume(resume_id: int) -> dict | None:
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
             SELECT id, file_name, file_path, resume_text, created_at,
                    skills, companies, graduation_year,
-                   number_of_companies, years_of_experience
+                   number_of_companies, years_of_experience, "match"
             FROM resumes
             WHERE id = %s;
             """,
@@ -144,7 +173,7 @@ def list_resumes() -> list[dict]:
             """
             SELECT id, file_name, file_path, resume_text, created_at,
                    skills, companies, graduation_year,
-                   number_of_companies, years_of_experience
+                   number_of_companies, years_of_experience, "match"
             FROM resumes
             ORDER BY id DESC;
             """
@@ -152,6 +181,26 @@ def list_resumes() -> list[dict]:
         rows = cur.fetchall()
 
     return [_resume_record(row) for row in rows]
+
+
+def get_matching_resume_records() -> list[dict]:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            'SELECT id, file_name, skills, "match" FROM resumes '
+            'WHERE "match" = %s ORDER BY id DESC;',
+            ("YES",),
+        )
+        rows = cur.fetchall()
+
+    return [
+        {
+            "id": row[0],
+            "file_name": row[1],
+            "skills": row[2] or [],
+            "match": row[3] or "NO",
+        }
+        for row in rows
+    ]
 
 def delete_resume(resume_id: int) -> str | None:
     with get_connection() as conn, conn.cursor() as cur:
@@ -180,4 +229,5 @@ def _resume_record(row: tuple) -> dict:
         "graduation_year": row[7],
         "number_of_companies": row[8],
         "years_of_experience": row[9],
+        "match": row[10] or "NO",
     }

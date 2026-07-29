@@ -14,13 +14,10 @@ def extract_text(filepath):
     elif extension == ".docx":
         doc = Document(filepath)
         text = ""
-             
         full_text = []
-
         for para in doc.paragraphs:
             if para.text.strip(): 
                 full_text.append(para.text)
-
         for table in doc.tables:
             for row in table.rows:
                 row_text = []

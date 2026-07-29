@@ -193,5 +193,4 @@ def _remove_empty_values(value: Any) -> Any:
             for item in cleaned_items
             if item not in (None, "", [], {})
         ]
-
     return value
