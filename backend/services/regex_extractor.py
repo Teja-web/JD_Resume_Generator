@@ -29,7 +29,6 @@ def extract_name(text: str) -> str | None:
             return value
     return None
 
-
 def extract_personal_details(text: str) -> PersonalDetails:
     return PersonalDetails(
         name=extract_name(text),
