@@ -1,5 +1,6 @@
 import type {
   JobDescriptionSummary,
+  JobDescriptionDetail,
   MatchResponse,
   OptimizedResume,
   ResumeDetail,
@@ -7,7 +8,8 @@ import type {
   UploadResponse,
 } from "./types";
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+export const API_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 export class ApiError extends Error {
   status: number;
@@ -28,9 +30,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   const contentType = response.headers.get("content-type") || "";
-  const data = contentType.includes("application/json") ? await response.json() : null;
+  const data = contentType.includes("application/json")
+    ? await response.json()
+    : null;
   if (!response.ok) {
-    throw new ApiError(data?.detail || data?.message || "The request could not be completed.", response.status);
+    throw new ApiError(
+      data?.detail || data?.message || "The request could not be completed.",
+      response.status,
+    );
   }
   return data as T;
 }
@@ -45,7 +52,8 @@ export function uploadFile(
     xhr.open("POST", `${API_URL}${path}`);
     xhr.responseType = "json";
     xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 90));
+      if (event.lengthComputable)
+        onProgress?.(Math.round((event.loaded / event.total) * 90));
     };
     xhr.onload = () => {
       const data = xhr.response || {};
@@ -53,10 +61,18 @@ export function uploadFile(
         onProgress?.(100);
         resolve(data as UploadResponse);
       } else {
-        reject(new ApiError(data.detail || data.message || "Upload failed.", xhr.status));
+        reject(
+          new ApiError(
+            data.detail || data.message || "Upload failed.",
+            xhr.status,
+          ),
+        );
       }
     };
-    xhr.onerror = () => reject(new ApiError("Upload failed. Check your connection and try again."));
+    xhr.onerror = () =>
+      reject(
+        new ApiError("Upload failed. Check your connection and try again."),
+      );
     const formData = new FormData();
     formData.append("file", file);
     xhr.send(formData);
@@ -66,13 +82,19 @@ export function uploadFile(
 export const api = {
   getResumes: () => request<ResumeSummary[]>("/resumes"),
   getJds: () => request<JobDescriptionSummary[]>("/jds"),
+  getJd: (id: number) =>
+    request<JobDescriptionDetail>(`/job_description/${id}`),
   getResume: (id: number) => request<ResumeDetail>(`/resume/${id}`),
-  deleteResume: (id: number) => request<{ message: string }>(`/resume/${id}`, { method: "DELETE" }),
+  deleteResume: (id: number) =>
+    request<{ message: string }>(`/resume/${id}`, { method: "DELETE" }),
   optimizeResume: (resumeId: number, jobDescriptionId: number) =>
     request<OptimizedResume>("/optimize_resume", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ resume_id: resumeId, job_descrption_id: jobDescriptionId }),
+      body: JSON.stringify({
+        resume_id: resumeId,
+        job_descrption_id: jobDescriptionId,
+      }),
     }),
   matchResumes: (jobDescriptionId: number) =>
     request<MatchResponse>("/jd_resume_match", {
@@ -82,6 +104,10 @@ export const api = {
     }),
 };
 
-export function downloadUrl(resumeId: number, jobDescriptionId: number, format: "pdf" | "docx") {
+export function downloadUrl(
+  resumeId: number,
+  jobDescriptionId: number,
+  format: "pdf" | "docx",
+) {
   return `${API_URL}/optimize_resume/${resumeId}/${jobDescriptionId}/${format}`;
 }
