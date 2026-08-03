@@ -57,6 +57,29 @@ SKILL_ALIASES: dict[str, tuple[str, ...]] = {
     "agile": ("agile",),
 }
 
+REQUIREMENT_ALIASES: dict[str, str] = {
+    "js": "javascript",
+    "ecmascript": "javascript",
+    "react.js": "react",
+    "reactjs": "react",
+    "node": "node.js",
+    "nodejs": "node.js",
+    "next": "next.js",
+    "nextjs": "next.js",
+    "postgres": "postgresql",
+    "mongo": "mongodb",
+    "k8s": "kubernetes",
+    "amazon web services": "aws",
+    "microsoft azure": "azure",
+    "google cloud": "gcp",
+    "bsc": "bachelor's degree",
+    "b.s.": "bachelor's degree",
+    "bachelor of science": "bachelor's degree",
+    "msc": "master's degree",
+    "m.s.": "master's degree",
+    "master of science": "master's degree",
+}
+
 
 def _normalise(value: str) -> str:
     return re.sub(r"\s+", " ", value.lower().strip())
@@ -73,6 +96,12 @@ def canonical_skill(value: str) -> str:
         if normalised == canonical or normalised in aliases:
             return canonical
     return normalised
+
+
+def canonical_requirement_name(value: str) -> str:
+    """Return a stable lookup key for extracted JD requirements."""
+    normalised = _normalise(value)
+    return REQUIREMENT_ALIASES.get(normalised, canonical_skill(normalised))
 
 
 def extract_required_skills(

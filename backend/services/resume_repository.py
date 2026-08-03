@@ -90,6 +90,23 @@ def get_job_description_text(job_descrption_id: int) -> str | None:
     return row[0] if row and row[0] else None
 
 
+def get_job_description_requirements(
+    job_descrption_id: int,
+) -> dict | None:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT requirements
+            FROM job_descriptions
+            WHERE id = %s;
+            """,
+            (job_descrption_id,),
+        )
+        row = cur.fetchone()
+
+    return row[0] if row and row[0] else None
+
+
 def update_resume_match(resume_id: int, match: str) -> None:
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(

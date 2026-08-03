@@ -11,7 +11,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 app = FastAPI(
-    title="Backend for JD_RESUMEGENERATOR",
+    title="JD_RESUMEGENERATOR",
     version="1.0.0",
     lifespan=lifespan,
 )

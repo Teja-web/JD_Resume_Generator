@@ -1,10 +1,12 @@
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from groq import BadRequestError, Groq
 from config import GROQ_API_KEY, GROQ_MODEL
-from schemas import OptimizedResume, ResumeAnalysis
+from schemas import JobRequirements, OptimizedResume, ResumeAnalysis
+from services.skill_matching import canonical_requirement_name
 
 
 SYSTEM_PROMPT = """
@@ -50,6 +52,15 @@ with OPTIMIZED_RESUME_SCHEMA_PATH.open(encoding="utf-8") as schema_file:
     OPTIMIZED_RESUME_SCHEMA = json.load(schema_file)
 
 
+JOB_REQUIREMENTS_SCHEMA_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "schemas"
+    / "job_requirements_schema.json"
+)
+with JOB_REQUIREMENTS_SCHEMA_PATH.open(encoding="utf-8") as schema_file:
+    JOB_REQUIREMENTS_SCHEMA = json.load(schema_file)
+
+
 OPTIMIZED_RESUME_SYSTEM_PROMPT = """
 You are an ATS Resume Optimization Assistant.
 
@@ -76,11 +87,87 @@ Rules:
 """.strip()
 
 
+JOB_REQUIREMENTS_SYSTEM_PROMPT = """
+You are a job-description requirements extraction assistant.
+
+Extract only requirements explicitly supported by the job description and
+return one JSON object that follows the supplied JSON Schema exactly.
+
+Classification rules:
+- hard requirements are verifiable technical skills, tools, platforms,
+  credentials, certifications, domain knowledge, or measurable experience;
+- soft requirements are behavioral or interpersonal traits such as
+  communication, collaboration, leadership, problem solving, or adaptability;
+- requirement_level must be required, preferred, or nice_to_have;
+- use required for words such as required, must, or mandatory;
+- use preferred for preferred, should have, or strongly desired;
+- use nice_to_have for bonus, plus, or nice-to-have language;
+- minimum_years is only for an explicit measurable years requirement;
+- category must use only the enum values in the schema;
+- preserve the exact supporting wording in source_text;
+- do not invent requirements, years, credentials, or levels;
+- weight should normally be 0.9 for required, 0.6 for preferred, and 0.3
+  for nice_to_have;
+- canonical_name should be lowercase and suitable for exact lookup, for
+  example JS becomes javascript and AWS remains aws.
+
+Return no markdown, explanations, or additional keys.
+""".strip()
+
+
+HARD_REQUIREMENT_CATEGORIES = {
+    "programming_language",
+    "framework",
+    "tool",
+    "platform",
+    "credential",
+    "certification",
+    "domain_knowledge",
+}
+
+SOFT_REQUIREMENT_CATEGORIES = {
+    "communication",
+    "collaboration",
+    "leadership",
+    "problem_solving",
+    "adaptability",
+}
+
+REQUIREMENT_CATEGORY_ALIASES = {
+    "problem-solving": "problem_solving",
+    "problem solving": "problem_solving",
+}
+
+
+def _normalise_job_requirement_payload(payload: dict) -> dict:
+    """Repair category/type mismatches before strict Pydantic validation."""
+    requirements = payload.get("requirements")
+    if not isinstance(requirements, list):
+        return payload
+
+    for requirement in requirements:
+        if not isinstance(requirement, dict):
+            continue
+
+        category = str(requirement.get("category", "")).strip().lower()
+        category = REQUIREMENT_CATEGORY_ALIASES.get(category, category)
+        requirement["category"] = category
+
+        if category in SOFT_REQUIREMENT_CATEGORIES:
+            requirement["type"] = "soft"
+            requirement["minimum_years"] = None
+        elif category in HARD_REQUIREMENT_CATEGORIES:
+            requirement["type"] = "hard"
+
+    return payload
+
+
 def _request_json(
     system_prompt: str,
     masked_text: str,
     job_description: str | None,
     response_format: dict | None = None,
+    primary_text_label: str = "RESUME TEXT (MASKED)",
 ) -> str:
     if not GROQ_API_KEY:
         raise RuntimeError("GROQ_API_KEY is not configured")
@@ -88,12 +175,9 @@ def _request_json(
         raise RuntimeError("GROQ_MODEL is not configured")
 
     client = Groq(api_key=GROQ_API_KEY)
-    user_content = (
-        "RESUME TEXT (MASKED):\n"
-        f"{masked_text}\n\n"
-        "JOB DESCRIPTION TEXT:\n"
-        f"{job_description or 'No job description was provided.'}"
-    )
+    user_content = f"{primary_text_label}:\n{masked_text}"
+    if job_description:
+        user_content += f"\n\nJOB DESCRIPTION TEXT:\n{job_description}"
     request_kwargs = {
         "model": GROQ_MODEL,
         "temperature": 0,
@@ -148,6 +232,45 @@ def parse_resume(
         ]
 
     return ResumeAnalysis.model_validate(payload)
+
+
+def parse_job_description(
+    job_description: str,
+    job_id: str,
+) -> JobRequirements:
+    extracted_at = datetime.now(timezone.utc)
+    content = _request_json(
+        JOB_REQUIREMENTS_SYSTEM_PROMPT,
+        job_description,
+        None,
+        response_format={
+            "type": "json_schema",
+            "json_schema": {
+                "name": "job_description_requirements",
+                "strict": True,
+                "schema": JOB_REQUIREMENTS_SCHEMA,
+            },
+        },
+        primary_text_label="JOB DESCRIPTION TEXT",
+    )
+    payload = _normalise_job_requirement_payload(json.loads(content))
+    parsed = JobRequirements.model_validate(payload)
+
+    for requirement in parsed.requirements:
+        requirement.canonical_name = canonical_requirement_name(
+            requirement.canonical_name or requirement.name
+        )
+        if requirement.requirement_level == "required":
+            requirement.weight = 0.9
+        elif requirement.requirement_level == "preferred":
+            requirement.weight = 0.6
+        else:
+            requirement.weight = 0.3
+
+    parsed.job_id = job_id
+    parsed.extracted_at = extracted_at
+    parsed.parser_version = "1.0"
+    return parsed
 
 
 def parse_optimized_resume(

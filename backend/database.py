@@ -84,9 +84,16 @@ def initialize_database():
 
             jd_text TEXT,
 
+            requirements JSONB,
+
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 
         );
+        """)
+
+        cur.execute("""
+        ALTER TABLE job_descriptions
+        ADD COLUMN IF NOT EXISTS requirements JSONB;
         """)
 
         cur.execute("""

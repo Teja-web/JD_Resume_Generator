@@ -1,8 +1,8 @@
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from pydantic import Field
-
 
 class PersonalDetails(BaseModel):
     name: str | None = None
@@ -81,6 +81,103 @@ class OptimizedResume(BaseModel):
     skills: OptimizedSkills = Field(default_factory=OptimizedSkills)
 
 
+HardRequirementCategory = Literal[
+    "programming_language",
+    "framework",
+    "tool",
+    "platform",
+    "credential",
+    "certification",
+    "domain_knowledge",
+]
+
+SoftRequirementCategory = Literal[
+    "communication",
+    "collaboration",
+    "leadership",
+    "problem_solving",
+    "adaptability",
+]
+
+RequirementCategory = Literal[
+    "programming_language",
+    "framework",
+    "tool",
+    "platform",
+    "credential",
+    "certification",
+    "domain_knowledge",
+    "communication",
+    "collaboration",
+    "leadership",
+    "problem_solving",
+    "adaptability",
+]
+
+RequirementType = Literal["hard", "soft"]
+RequirementLevel = Literal["required", "preferred", "nice_to_have"]
+
+
+class JobRequirement(BaseModel):
+    type: RequirementType
+    name: str
+    canonical_name: str
+    category: RequirementCategory
+    requirement_level: RequirementLevel
+    minimum_years: int | None = None
+    weight: float = Field(ge=0, le=1)
+    source_text: str
+
+    @model_validator(mode="after")
+    def validate_category(self):
+        hard_categories = {
+            "programming_language",
+            "framework",
+            "tool",
+            "platform",
+            "credential",
+            "certification",
+            "domain_knowledge",
+        }
+        soft_categories = {
+            "communication",
+            "collaboration",
+            "leadership",
+            "problem_solving",
+            "adaptability",
+        }
+        allowed = hard_categories if self.type == "hard" else soft_categories
+        if self.category not in allowed:
+            raise ValueError(
+                f"Category '{self.category}' is invalid for {self.type} requirements"
+            )
+        if self.type == "soft" and self.minimum_years is not None:
+            raise ValueError("Soft requirements cannot specify minimum_years")
+        return self
+
+
+class JobRequirements(BaseModel):
+    job_id: str
+    extracted_at: datetime
+    parser_version: str
+    requirements: list[JobRequirement] = Field(default_factory=list)
+
+
+class JobDescriptionDetail(BaseModel):
+    id: int
+    file_name: str
+    file_path: str
+    jd_text: str
+    requirements: JobRequirements | None = None
+    created_at: datetime
+
+
+class JobDescriptionSummary(BaseModel):
+    id: int
+    file_name: str
+    created_at: datetime
+
+
 class ResumeOptimizationRequest(BaseModel):
     resume_id: int
     job_descrption_id: int
@@ -96,12 +193,17 @@ class ResumeMatchResult(BaseModel):
     match: str
     matched_skills: int
     skills: list[str] = Field(default_factory=list)
+    match_score: float = 0
+    matched_requirements: list[str] = Field(default_factory=list)
+    missing_requirements: list[str] = Field(default_factory=list)
+    soft_match_score: float = 0
 
 
 class JDResumeMatchResponse(BaseModel):
     job_descrption_id: int
     required_skills: list[str] = Field(default_factory=list)
     threshold: int
+    requirements: list[JobRequirement] = Field(default_factory=list)
     matching_resumes: list[ResumeMatchResult] = Field(default_factory=list)
 
 

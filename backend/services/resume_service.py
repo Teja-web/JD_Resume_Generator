@@ -7,6 +7,7 @@ from typing import BinaryIO
 from config import BASE_DIR, UPLOAD_FOLDER
 from schemas import (
     JDResumeMatchResponse,
+    JobRequirements,
     ResumeMatchResult,
     ResumeUploadResponse,
 )
@@ -17,8 +18,8 @@ from services.regex_extractor import extract_personal_details
 from services.resume_parse import extract_text
 from services.resume_repository import (
     delete_resume as delete_resume_record,
+    get_job_description_requirements,
     get_job_description_text,
-    get_matching_resume_records,
     get_resume as get_resume_record,
     get_optimized_resume,
     get_resume_source,
@@ -28,7 +29,11 @@ from services.resume_repository import (
     update_resume_match,
 )
 from services.resume_renderer import render_resume_docx, render_resume_pdf
-from services.skill_matching import extract_required_skills, matched_skills
+from services.skill_matching import (
+    canonical_requirement_name,
+    extract_required_skills,
+    matched_skills,
+)
 
 
 class InvalidResumeError(ValueError):
@@ -124,6 +129,15 @@ def match_resumes_to_job_description(
         raise InvalidResumeError("Job description not found or has no extracted text")
 
     resumes = list_resume_records()
+    requirements_payload = get_job_description_requirements(job_descrption_id)
+
+    if requirements_payload:
+        return _match_resumes_with_requirements(
+            job_descrption_id,
+            resumes,
+            JobRequirements.model_validate(requirements_payload),
+        )
+
     known_skills = [
         skill
         for resume in resumes
@@ -142,11 +156,11 @@ def match_resumes_to_job_description(
         ResumeMatchResult(
             id=resume["id"],
             file_name=resume["file_name"],
-            match=resume["match"],
+            match="YES" if matched_counts.get(resume["id"], 0) >= 3 else "NO",
             matched_skills=matched_counts.get(resume["id"], 0),
             skills=resume.get("skills", []),
         )
-        for resume in get_matching_resume_records()
+        for resume in resumes
     ]
 
     return JDResumeMatchResponse(
@@ -155,6 +169,124 @@ def match_resumes_to_job_description(
         threshold=3,
         matching_resumes=matching_resumes,
     )
+
+
+def _match_resumes_with_requirements(
+    job_descrption_id: int,
+    resumes: list[dict],
+    payload: JobRequirements,
+) -> JDResumeMatchResponse:
+    hard_requirements = [
+        requirement.model_dump()
+        for requirement in payload.requirements
+        if requirement.type == "hard"
+    ]
+    soft_requirements = [
+        requirement.model_dump()
+        for requirement in payload.requirements
+        if requirement.type == "soft"
+    ]
+    required_hard = [
+        requirement
+        for requirement in hard_requirements
+        if requirement["requirement_level"] == "required"
+    ]
+
+    results: list[ResumeMatchResult] = []
+    for resume in resumes:
+        matched_hard = [
+            requirement
+            for requirement in hard_requirements
+            if _requirement_matches_resume(requirement, resume)
+        ]
+        missing_hard = [
+            requirement
+            for requirement in hard_requirements
+            if requirement not in matched_hard
+        ]
+        matched_soft = [
+            requirement
+            for requirement in soft_requirements
+            if _requirement_matches_resume(requirement, resume)
+        ]
+
+        required_met = all(
+            requirement in matched_hard for requirement in required_hard
+        )
+        match_score = _weighted_score(matched_hard, hard_requirements)
+        soft_match_score = _weighted_score(matched_soft, soft_requirements)
+        qualified = required_met
+        match = "YES" if qualified else "NO"
+        update_resume_match(resume["id"], match)
+
+        results.append(
+            ResumeMatchResult(
+                id=resume["id"],
+                file_name=resume["file_name"],
+                match=match,
+                matched_skills=len(matched_hard),
+                skills=resume.get("skills", []),
+                match_score=match_score,
+                matched_requirements=[
+                    requirement["canonical_name"] for requirement in matched_hard
+                ],
+                missing_requirements=[
+                    requirement["canonical_name"] for requirement in missing_hard
+                ],
+                soft_match_score=soft_match_score,
+            )
+        )
+
+    results.sort(key=lambda result: (-result.match_score, result.id))
+    required_skills = [
+        requirement["canonical_name"]
+        for requirement in hard_requirements
+        if requirement["category"] in {
+            "programming_language",
+            "framework",
+            "tool",
+            "platform",
+        }
+    ]
+
+    return JDResumeMatchResponse(
+        job_descrption_id=job_descrption_id,
+        required_skills=required_skills,
+        threshold=len(required_hard),
+        requirements=payload.requirements,
+        matching_resumes=results,
+    )
+
+
+def _weighted_score(matched: list[dict], all_requirements: list[dict]) -> float:
+    total_weight = sum(requirement["weight"] for requirement in all_requirements)
+    if not total_weight:
+        return 0
+    matched_weight = sum(requirement["weight"] for requirement in matched)
+    return round(matched_weight / total_weight, 4)
+
+
+def _requirement_matches_resume(requirement: dict, resume: dict) -> bool:
+    resume_skills = {
+        canonical_requirement_name(skill)
+        for skill in resume.get("skills", [])
+    }
+    canonical_name = canonical_requirement_name(
+        requirement.get("canonical_name") or requirement["name"]
+    )
+    skill_match = canonical_name in resume_skills
+
+    minimum_years = requirement.get("minimum_years")
+    if minimum_years is not None:
+        if (resume.get("years_of_experience") or 0) < minimum_years:
+            return False
+
+    if skill_match:
+        return True
+
+    resume_text = (resume.get("resume_text") or "").lower()
+    source_name = (requirement.get("name") or "").lower()
+    return bool(source_name and source_name in resume_text)
 
 
 def generate_optimized_resume_pdf(

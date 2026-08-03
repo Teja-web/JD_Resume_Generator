@@ -1,0 +1,56 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["job_id", "extracted_at", "parser_version", "requirements"],
+  "properties": {
+    "job_id": {"type": "string"},
+    "extracted_at": {"type": "string"},
+    "parser_version": {"type": "string"},
+    "requirements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "name",
+          "canonical_name",
+          "category",
+          "requirement_level",
+          "minimum_years",
+          "weight",
+          "source_text"
+        ],
+        "properties": {
+          "type": {"type": "string", "enum": ["hard", "soft"]},
+          "name": {"type": "string"},
+          "canonical_name": {"type": "string"},
+          "category": {
+            "type": "string",
+            "enum": [
+              "programming_language",
+              "framework",
+              "tool",
+              "platform",
+              "credential",
+              "certification",
+              "domain_knowledge",
+              "communication",
+              "collaboration",
+              "leadership",
+              "problem_solving",
+              "adaptability"
+            ]
+          },
+          "requirement_level": {
+            "type": "string",
+            "enum": ["required", "preferred", "nice_to_have"]
+          },
+          "minimum_years": {"type": ["integer", "null"], "minimum": 0},
+          "weight": {"type": "number", "minimum": 0, "maximum": 1},
+          "source_text": {"type": "string"}
+        }
+      }
+    }
+  }
+}

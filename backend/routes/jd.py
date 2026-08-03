@@ -3,7 +3,10 @@ import shutil
 import uuid
 from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from psycopg.types.json import Jsonb
 from database import get_connection
+from schemas import JobDescriptionDetail, JobDescriptionSummary
+from services.groq_parser import parse_job_description
 from services.resume_parse import extract_text
 
 router = APIRouter(tags=["job_descriptions"])
@@ -28,44 +31,59 @@ async def add_job_description(file: UploadFile = File(...)):
 
     filepath = UPLOAD_FOLDER / unique_filename
 
-    with filepath.open("wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    try:
+        with filepath.open("wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
 
-    jd_text = extract_text(filepath)
-
-    with get_connection() as conn, conn.cursor() as cur:
-
-        cur.execute(
-            """
-            INSERT INTO job_descriptions
-            (
-                file_name,
-                file_path,
-                jd_text
+        jd_text = extract_text(filepath)
+        if not jd_text.strip():
+            raise HTTPException(
+                status_code=422,
+                detail="No text could be extracted from the job description.",
             )
-            VALUES
-            (
-                %s,
-                %s,
-                %s
-            )
-            RETURNING id;
-            """,
-            (
-                file.filename,
-                str(filepath),
-                jd_text
-            )
-        )
 
-        jd_id = cur.fetchone()[0]
+        job_id = f"jd_{uuid.uuid4().hex[:12]}"
+        requirements = parse_job_description(jd_text, job_id)
+
+        with get_connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO job_descriptions
+                (
+                    file_name,
+                    file_path,
+                    jd_text,
+                    requirements
+                )
+                VALUES
+                (
+                    %s,
+                    %s,
+                    %s,
+                    %s
+                )
+                RETURNING id;
+                """,
+                (
+                    file.filename,
+                    str(filepath),
+                    jd_text,
+                    Jsonb(requirements.model_dump(mode="json")),
+                )
+            )
+
+            jd_id = cur.fetchone()[0]
+    except Exception:
+        if filepath.exists():
+            filepath.unlink()
+        raise
+
     return {
-        "message": "Jobdescription uploaded successfully.",
+        "message": "Job description uploaded successfully.",
         "jd_id": jd_id
     }
 
-
-@router.get("/job_description/{jd_id}")
+@router.get("/job_description/{jd_id}", response_model=JobDescriptionDetail)
 def get_job_description(jd_id: int):
 
     with get_connection() as conn, conn.cursor() as cur:
@@ -77,6 +95,7 @@ def get_job_description(jd_id: int):
                 file_name,
                 file_path,
                 jd_text,
+                requirements,
                 created_at
             FROM job_descriptions
             WHERE id=%s;
@@ -97,11 +116,12 @@ def get_job_description(jd_id: int):
         "file_name": row[1],
         "file_path": row[2],
         "jd_text": row[3],
-        "created_at": row[4]
+        "requirements": row[4],
+        "created_at": row[5]
     }
 
 
-@router.get("/jds")
+@router.get("/jds", response_model=list[JobDescriptionSummary])
 def get_all_jds():
 
     with get_connection() as conn, conn.cursor() as cur:
@@ -134,8 +154,8 @@ def get_all_jds():
     return jds
 
 
-@router.delete("/job_description/jd_id")
-def delete_resume(jd_id: int):
+@router.delete("/job_description/{jd_id}")
+def delete_job_description(jd_id: int):
 
     with get_connection() as conn, conn.cursor() as cur:
 
@@ -160,7 +180,7 @@ def delete_resume(jd_id: int):
 
         cur.execute(
             """
-            DELETE FROM resumes
+            DELETE FROM job_descriptions
             WHERE id=%s;
             """,
             (jd_id,)
