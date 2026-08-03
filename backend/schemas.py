@@ -112,6 +112,8 @@ class ResumeUploadResponse(BaseModel):
 
 class ResumeSummary(BaseModel):
     id: int
+    user_id: int | None = None
+    name: str | None = None
     file_name: str
     created_at: datetime
     skills: list[str] = Field(default_factory=list)

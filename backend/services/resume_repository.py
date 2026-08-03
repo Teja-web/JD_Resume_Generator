@@ -152,11 +152,12 @@ def get_resume(resume_id: int) -> dict | None:
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
-            SELECT id, file_name, file_path, resume_text, created_at,
-                   skills, companies, graduation_year,
-                   number_of_companies, years_of_experience, "match"
-            FROM resumes
-            WHERE id = %s;
+            SELECT r.id, r.file_name, r.file_path, r.resume_text, r.created_at,
+                   r.skills, r.companies, r.graduation_year,
+                   r.number_of_companies, r.years_of_experience, r."match", u.name, r.user_id
+            FROM resumes r
+            LEFT JOIN users u ON u.U_id = r.user_id
+            WHERE r.id = %s;
             """,
             (resume_id,),
         )
@@ -171,11 +172,12 @@ def list_resumes() -> list[dict]:
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
-            SELECT id, file_name, file_path, resume_text, created_at,
-                   skills, companies, graduation_year,
-                   number_of_companies, years_of_experience, "match"
-            FROM resumes
-            ORDER BY id DESC;
+            SELECT r.id, r.file_name, r.file_path, r.resume_text, r.created_at,
+                   r.skills, r.companies, r.graduation_year,
+                   r.number_of_companies, r.years_of_experience, r."match", u.name, r.user_id
+            FROM resumes r
+            LEFT JOIN users u ON u.U_id = r.user_id
+            ORDER BY r.id DESC;
             """
         )
         rows = cur.fetchall()
@@ -230,4 +232,6 @@ def _resume_record(row: tuple) -> dict:
         "number_of_companies": row[8],
         "years_of_experience": row[9],
         "match": row[10] or "NO",
+        "name": row[11],
+        "user_id": row[12],
     }

@@ -1,5 +1,7 @@
 export type ResumeSummary = {
   id: number;
+  user_id?: number | null;
+  name?: string | null;
   file_name: string;
   created_at: string;
   skills: string[];
@@ -19,6 +21,11 @@ export type JobDescriptionSummary = {
   id: number;
   file_name: string;
   created_at: string;
+};
+
+export type JobDescriptionDetail = JobDescriptionSummary & {
+  file_path: string;
+  jd_text: string;
 };
 
 export type UploadResponse = {
