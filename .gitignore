@@ -9,3 +9,4 @@ frontend/.next
 frontend/.env*
 !frontend/.env.local.example
 backend/generated
+backend/.model_cache

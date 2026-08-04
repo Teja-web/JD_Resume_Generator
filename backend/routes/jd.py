@@ -1,11 +1,13 @@
 import os
 import shutil
 import uuid
+import logging
 from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from psycopg.types.json import Jsonb
 from database import get_connection
 from schemas import JobDescriptionDetail, JobDescriptionSummary
+from services.embedding_service import get_or_create_soft_requirement_vectors
 from services.groq_parser import parse_job_description
 from services.resume_parse import extract_text
 
@@ -14,6 +16,8 @@ router = APIRouter(tags=["job_descriptions"])
 UPLOAD_FOLDER = Path(__file__).resolve().parents[1] / "uploads" / "jds"
 
 UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
+
+logger = logging.getLogger(__name__)
 
 
 @router.post("/add_job_description")
@@ -77,6 +81,21 @@ async def add_job_description(file: UploadFile = File(...)):
         if filepath.exists():
             filepath.unlink()
         raise
+
+    soft_requirements = [
+        requirement.model_dump()
+        for requirement in requirements.requirements
+        if requirement.type == "soft"
+    ]
+    try:
+        get_or_create_soft_requirement_vectors(jd_id, soft_requirements)
+    except Exception:
+        # Hard matching and the JD upload remain available. Matching retries
+        # soft-requirement embedding generation lazily.
+        logger.exception(
+            "Could not precompute soft requirement embeddings for JD %s",
+            jd_id,
+        )
 
     return {
         "message": "Job description uploaded successfully.",

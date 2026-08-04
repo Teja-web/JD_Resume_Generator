@@ -187,6 +187,16 @@ class JDResumeMatchRequest(BaseModel):
     job_descrption_id: int
 
 
+class RequirementMatchDetail(BaseModel):
+    type: RequirementType
+    canonical_name: str
+    evidence_score: float = Field(ge=0, le=1)
+    ranking_score: float = Field(ge=0, le=1)
+    matched: bool
+    method: str
+    evidence: str | None = None
+
+
 class ResumeMatchResult(BaseModel):
     id: int
     file_name: str
@@ -196,7 +206,9 @@ class ResumeMatchResult(BaseModel):
     match_score: float = 0
     matched_requirements: list[str] = Field(default_factory=list)
     missing_requirements: list[str] = Field(default_factory=list)
+    hard_match_score: float = 0
     soft_match_score: float = 0
+    requirement_scores: list[RequirementMatchDetail] = Field(default_factory=list)
 
 
 class JDResumeMatchResponse(BaseModel):

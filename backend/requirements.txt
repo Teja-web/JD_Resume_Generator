@@ -2,6 +2,7 @@ fastapi
 uvicorn
 pydantic
 psycopg[binary]
+pgvector
 python-dotenv
 python-multipart
 PyPDF2
@@ -9,3 +10,4 @@ python-docx
 docxtpl
 docx2pdf
 groq
+sentence-transformers

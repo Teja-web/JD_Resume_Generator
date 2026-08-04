@@ -1,4 +1,5 @@
 from pathlib import Path
+from pgvector import Vector
 from psycopg.types.json import Jsonb
 from database import get_connection
 from schemas import OptimizedResume, PersonalDetails, ResumeAnalysis
@@ -107,6 +108,134 @@ def get_job_description_requirements(
     return row[0] if row and row[0] else None
 
 
+def get_cached_resume_embeddings(
+    resume_id: int,
+    content_hash: str,
+    embedding_model: str,
+) -> list[dict] | None:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT chunk_text, embedding
+            FROM resume_requirement_embeddings
+            WHERE resume_id = %s
+              AND content_hash = %s
+              AND embedding_model = %s
+            ORDER BY chunk_index;
+            """,
+            (resume_id, content_hash, embedding_model),
+        )
+        rows = cur.fetchall()
+
+    if not rows:
+        return None
+    return [
+        {"text": row[0], "embedding": row[1].to_list()}
+        for row in rows
+    ]
+
+
+def replace_resume_embeddings(
+    resume_id: int,
+    content_hash: str,
+    embedding_model: str,
+    chunks: list[dict],
+) -> None:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            "DELETE FROM resume_requirement_embeddings WHERE resume_id = %s;",
+            (resume_id,),
+        )
+        if chunks:
+            cur.executemany(
+                """
+                INSERT INTO resume_requirement_embeddings
+                    (resume_id, chunk_index, chunk_text, embedding,
+                     embedding_model, content_hash)
+                VALUES (%s, %s, %s, %s, %s, %s);
+                """,
+                [
+                    (
+                        resume_id,
+                        index,
+                        chunk["text"],
+                        Vector(chunk["embedding"]),
+                        embedding_model,
+                        content_hash,
+                    )
+                    for index, chunk in enumerate(chunks)
+                ],
+            )
+
+
+def get_cached_job_requirement_embeddings(
+    job_description_id: int,
+    content_hash: str,
+    embedding_model: str,
+) -> list[dict] | None:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT canonical_name, source_text, embedding
+            FROM job_soft_requirement_embeddings
+            WHERE job_description_id = %s
+              AND content_hash = %s
+              AND embedding_model = %s
+            ORDER BY requirement_index;
+            """,
+            (job_description_id, content_hash, embedding_model),
+        )
+        rows = cur.fetchall()
+
+    if not rows:
+        return None
+    return [
+        {
+            "canonical_name": row[0],
+            "source_text": row[1],
+            "embedding": row[2].to_list(),
+        }
+        for row in rows
+    ]
+
+
+def replace_job_requirement_embeddings(
+    job_description_id: int,
+    content_hash: str,
+    embedding_model: str,
+    requirements: list[dict],
+) -> None:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            DELETE FROM job_soft_requirement_embeddings
+            WHERE job_description_id = %s;
+            """,
+            (job_description_id,),
+        )
+        if requirements:
+            cur.executemany(
+                """
+                INSERT INTO job_soft_requirement_embeddings
+                    (job_description_id, requirement_index, canonical_name,
+                     source_text, embedding, embedding_model, content_hash)
+                VALUES (%s, %s, %s, %s, %s, %s, %s);
+                """,
+                [
+                    (
+                        job_description_id,
+                        index,
+                        requirement["canonical_name"],
+                        requirement["source_text"],
+                        Vector(requirement["embedding"]),
+                        embedding_model,
+                        content_hash,
+                    )
+                    for index, requirement in enumerate(requirements)
+                ],
+            )
+
+
 def update_resume_match(resume_id: int, match: str) -> None:
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(
@@ -171,7 +300,8 @@ def get_resume(resume_id: int) -> dict | None:
             """
             SELECT r.id, r.file_name, r.file_path, r.resume_text, r.created_at,
                    r.skills, r.companies, r.graduation_year,
-                   r.number_of_companies, r.years_of_experience, r."match", u.name, r.user_id
+                   r.number_of_companies, r.years_of_experience, r."match", u.name,
+                   r.user_id, r.masked_text
             FROM resumes r
             LEFT JOIN users u ON u.U_id = r.user_id
             WHERE r.id = %s;
@@ -191,7 +321,8 @@ def list_resumes() -> list[dict]:
             """
             SELECT r.id, r.file_name, r.file_path, r.resume_text, r.created_at,
                    r.skills, r.companies, r.graduation_year,
-                   r.number_of_companies, r.years_of_experience, r."match", u.name, r.user_id
+                   r.number_of_companies, r.years_of_experience, r."match", u.name,
+                   r.user_id, r.masked_text
             FROM resumes r
             LEFT JOIN users u ON u.U_id = r.user_id
             ORDER BY r.id DESC;
@@ -251,4 +382,5 @@ def _resume_record(row: tuple) -> dict:
         "match": row[10] or "NO",
         "name": row[11],
         "user_id": row[12],
+        "masked_text": row[13],
     }
