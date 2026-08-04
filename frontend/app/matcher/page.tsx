@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   type Column,
@@ -18,6 +19,7 @@ import {
   ChevronRight,
   FileText,
   Loader2,
+  Sparkles,
   Search,
   Trash2,
   Users,
@@ -33,7 +35,7 @@ import type {
   ResumeSummary,
 } from "@/lib/types";
 import { PageHeader } from "@/components/page-header";
-import { HarvardResume } from "@/components/harvard-resume";
+import { HarvardResumeDialog } from "@/components/harvard-resume";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -43,13 +45,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
@@ -87,6 +82,7 @@ function compareSkills(required: string[], skills: string[]) {
 }
 
 export default function MatcherPage() {
+  const router = useRouter();
   const [jds, setJds] = useState<JobDescriptionSummary[]>([]);
   const [resumes, setResumes] = useState<ResumeSummary[]>([]);
   const [jdId, setJdId] = useState("");
@@ -96,8 +92,6 @@ export default function MatcherPage() {
   const [matching, setMatching] = useState(false);
   const [error, setError] = useState("");
   const [detail, setDetail] = useState<ResumeDetail | null>(null);
-  const [profileCandidate, setProfileCandidate] =
-    useState<DerivedCandidate | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [query, setQuery] = useState("");
   const autoMatchStarted = useRef(false);
@@ -151,7 +145,7 @@ export default function MatcherPage() {
         const missingSkills = required.filter(
           (skill) => !matchedSkills.includes(skill),
         );
-        const qualified = matchedSkills.length >= match.threshold;
+        const qualified = yesMap.get(resume.id)?.match === "YES";
         return {
           ...resume,
           matchedSkills,
@@ -176,7 +170,6 @@ export default function MatcherPage() {
     }
   }
   async function viewResume(candidate: DerivedCandidate) {
-    setProfileCandidate(candidate);
     setDetailLoading(true);
     try {
       setDetail(await api.getResume(candidate.id));
@@ -186,6 +179,7 @@ export default function MatcherPage() {
       setDetailLoading(false);
     }
   }
+
   async function removeResume(id: number) {
     if (!window.confirm("Remove this resume from your library?")) return;
     try {
@@ -213,6 +207,21 @@ export default function MatcherPage() {
   const qualified = candidates.filter(
     (candidate) => candidate.qualified,
   ).length;
+  const qualifiedResumeIds = candidates
+    .filter((candidate) => candidate.qualified)
+    .sort((a, b) => b.matchPercent - a.matchPercent)
+    .slice(0, 2)
+    .map((candidate) => candidate.id);
+
+  function customizeQualifiedResumes() {
+    if (!jdId || qualifiedResumeIds.length === 0) return;
+    const params = new URLSearchParams({
+      jd: jdId,
+      resumes: qualifiedResumeIds.join(","),
+      run: "true",
+    });
+    router.push(`/optimizer?${params.toString()}`);
+  }
   const average = candidates.length
     ? Math.round(
         candidates.reduce((sum, candidate) => sum + candidate.matchPercent, 0) /
@@ -313,7 +322,15 @@ export default function MatcherPage() {
                 {qualified} qualified for this role
               </h2>
             </div>
-            <div className="relative w-full sm:w-64">
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+              <Button
+                onClick={customizeQualifiedResumes}
+                disabled={!qualifiedResumeIds.length}
+              >
+                <Sparkles />
+                Generate {qualifiedResumeIds.length || 2} customized resumes
+              </Button>
+              <div className="relative w-full sm:w-64">
               <Label htmlFor="candidate-search" className="sr-only">
                 Search candidates
               </Label>
@@ -326,6 +343,7 @@ export default function MatcherPage() {
                 placeholder="Search candidates"
                 className="pl-8"
               />
+              </div>
             </div>
           </div>
           {visibleCandidates.length ? (
@@ -366,61 +384,11 @@ export default function MatcherPage() {
           </CardContent>
         </Card>
       )}
-      <Dialog
-        open={Boolean(detail) || detailLoading}
-        onOpenChange={(open) => {
-          if (!open) {
-            setDetail(null);
-            setProfileCandidate(null);
-          }
-        }}
-      >
-        <DialogContent className="w-[min(94vw,72rem)] sm:max-w-5xl">
-          <DialogHeader>
-            <DialogTitle>{detail?.file_name || "Candidate resume"}</DialogTitle>
-            <DialogDescription>
-              {detail
-                ? `${detail.skills.length} skills · ${detail.years_of_experience ?? 0} years experience`
-                : "Loading candidate details..."}
-            </DialogDescription>
-          </DialogHeader>
-          {detailLoading ? (
-            <Skeleton className="h-36 w-full" />
-          ) : detail ? (
-            <div className="space-y-4">
-              {profileCandidate && (
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <p className="text-muted-foreground">Match</p>
-                    <p
-                      className={`mt-1 inline-flex px-2 py-1 font-semibold ${matchColor(profileCandidate.matchPercent)}`}
-                    >
-                      {profileCandidate.matchPercent}%
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground">Experience</p>
-                    <p className="mt-1 font-medium">
-                      {profileCandidate.years_of_experience ?? 0} years
-                    </p>
-                  </div>
-                  <div className="col-span-2">
-                    <p className="mb-2 text-muted-foreground">Skills</p>
-                    <div className="flex flex-wrap gap-1">
-                      {profileCandidate.skills.map((skill) => (
-                        <Badge key={skill} variant="outline">
-                          {skill}
-                        </Badge>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-              <HarvardResume resume={detail} />
-            </div>
-          ) : null}
-        </DialogContent>
-      </Dialog>
+      <HarvardResumeDialog
+        resume={detail}
+        loading={detailLoading}
+        onOpenChange={(open) => { if (!open) setDetail(null); }}
+      />
     </div>
   );
 }

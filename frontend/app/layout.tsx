@@ -15,5 +15,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en" suppressHydrationWarning className={cn("font-sans", inter.variable, publicSansHeading.variable)}><body><Providers><AppShell>{children}</AppShell></Providers></body></html>;
+  return <html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning className={cn("font-sans", inter.variable, publicSansHeading.variable)}><body><Providers><AppShell>{children}</AppShell></Providers></body></html>;
 }

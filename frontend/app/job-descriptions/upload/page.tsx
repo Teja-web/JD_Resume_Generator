@@ -47,6 +47,9 @@ export default function JobDescriptionsPage() {
   const [error, setError] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  const [inputMode, setInputMode] = useState<"file" | "text">("file");
+  const [rawTitle, setRawTitle] = useState("");
+  const [rawText, setRawText] = useState("");
   const [progress, setProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [detail, setDetail] = useState<JobDescriptionDetail | null>(null);
@@ -70,13 +73,37 @@ export default function JobDescriptionsPage() {
   }, []);
 
   async function addJobDescription() {
-    if (!file) return;
+    if (inputMode === "file" && !file) return;
+    if (inputMode === "text" && (!rawTitle.trim() || !rawText.trim())) return;
     setUploading(true);
     setProgress(0);
     try {
-      await uploadFile("/add_job_description", file, setProgress);
+      let upload = file;
+      if (inputMode === "text") {
+        const { jsPDF } = await import("jspdf");
+        const document = new jsPDF({ unit: "pt", format: "a4" });
+        document.setFontSize(12);
+        const lines = document.splitTextToSize(rawText.trim(), 515);
+        let y = 48;
+        for (const line of lines) {
+          if (y > 794) {
+            document.addPage();
+            y = 48;
+          }
+          document.text(line, 40, y);
+          y += 17;
+        }
+        const safeTitle = rawTitle.trim().replace(/[^a-z0-9_-]+/gi, "-");
+        upload = new File([document.output("blob")], `${safeTitle}.pdf`, {
+          type: "application/pdf",
+        });
+      }
+      if (!upload) return;
+      await uploadFile("/add_job_description", upload, setProgress);
       await loadJds();
       setFile(null);
+      setRawTitle("");
+      setRawText("");
       setAddOpen(false);
       toast.success("Job description added");
     } catch (err) {
@@ -144,28 +171,57 @@ export default function JobDescriptionsPage() {
           <DialogHeader>
             <DialogTitle>Add job description</DialogTitle>
             <DialogDescription>
-              Upload one PDF or DOCX role brief.
+              Upload a PDF or DOCX, or paste the role brief as text.
             </DialogDescription>
           </DialogHeader>
-          <FileDropzone
-            onFiles={(files) => {
-              setFile(files[0] || null);
-              setProgress(0);
-            }}
-            onError={(message) => toast.error(message)}
-            label="Drop a job description here"
-          />
-          {file && (
-            <div className="border bg-muted/30 p-3">
-              <FileMeta file={file} />
+          <div className="grid grid-cols-2 rounded-lg bg-muted p-1">
+            <Button variant={inputMode === "file" ? "default" : "ghost"} onClick={() => setInputMode("file")}>
+              Upload file
+            </Button>
+            <Button variant={inputMode === "text" ? "default" : "ghost"} onClick={() => setInputMode("text")}>
+              Paste raw text
+            </Button>
+          </div>
+          {inputMode === "file" ? (
+            <>
+              <FileDropzone
+                onFiles={(files) => {
+                  setFile(files[0] || null);
+                  setProgress(0);
+                }}
+                onError={(message) => toast.error(message)}
+                label="Drop a job description here"
+              />
+              {file && (
+                <div className="border bg-muted/30 p-3">
+                  <FileMeta file={file} />
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="space-y-3">
+              <Input
+                value={rawTitle}
+                onChange={(event) => setRawTitle(event.target.value)}
+                placeholder="Job title"
+              />
+              <textarea
+                value={rawText}
+                onChange={(event) => setRawText(event.target.value)}
+                placeholder="Paste the complete job description here..."
+                className="min-h-64 w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
             </div>
           )}
           {uploading && (
             <Progress value={progress} aria-label="Upload progress" />
           )}
           <DialogFooter showCloseButton>
-            <Button onClick={addJobDescription} disabled={!file || uploading}>
-              {uploading ? "Processing..." : "Upload"}
+            <Button
+              onClick={addJobDescription}
+              disabled={uploading || (inputMode === "file" ? !file : !rawTitle.trim() || !rawText.trim())}
+            >
+              {uploading ? "Processing..." : inputMode === "text" ? "Add job description" : "Upload"}
             </Button>
           </DialogFooter>
         </DialogContent>

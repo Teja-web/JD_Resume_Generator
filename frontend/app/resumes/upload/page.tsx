@@ -1,14 +1,7 @@
 "use client";
 
-import {
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { ArrowUpDown, FileDown, FileText, Plus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowUpDown, FileText, Plus } from "lucide-react";
 import {
   type Column,
   type ColumnDef,
@@ -22,7 +15,7 @@ import { toast } from "sonner";
 import { FileDropzone } from "@/components/file-dropzone";
 import { PageHeader } from "@/components/page-header";
 import { UploadStatus } from "@/components/upload-status";
-import { HarvardResume as HarvardResumeView } from "@/components/harvard-resume";
+import { HarvardResumeDialog } from "@/components/harvard-resume";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -30,7 +23,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -72,7 +64,6 @@ export default function ResumesPage() {
   const [uploading, setUploading] = useState(false);
   const [resumeDetail, setResumeDetail] = useState<ResumeDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const resumePreviewRef = useRef<HTMLElement>(null);
 
   async function loadResumes() {
     try {
@@ -93,40 +84,6 @@ export default function ResumesPage() {
       toast.error(err instanceof Error ? err.message : "Could not load resume");
     } finally {
       setDetailLoading(false);
-    }
-  }
-
-  async function downloadResumePdf() {
-    if (!resumePreviewRef.current || !resumeDetail) return;
-    try {
-      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
-        import("html2canvas"),
-        import("jspdf"),
-      ]);
-      const canvas = await html2canvas(resumePreviewRef.current, {
-        scale: 2,
-        backgroundColor: "#ffffff",
-        useCORS: true,
-      });
-      const pdf = new jsPDF({
-        unit: "mm",
-        format: "a4",
-        orientation: "portrait",
-      });
-      const pageWidth = pdf.internal.pageSize.getWidth();
-      const pageHeight = pdf.internal.pageSize.getHeight();
-      const imageHeight = (canvas.height * pageWidth) / canvas.width;
-      const image = canvas.toDataURL("image/png");
-      let offset = 0;
-      pdf.addImage(image, "PNG", 0, offset, pageWidth, imageHeight);
-      while (imageHeight + offset > pageHeight) {
-        offset -= pageHeight;
-        pdf.addPage();
-        pdf.addImage(image, "PNG", 0, offset, pageWidth, imageHeight);
-      }
-      pdf.save(`${resumeDetail.file_name.replace(/\.[^.]+$/, "")}-harvard.pdf`);
-    } catch {
-      toast.error("Could not generate PDF");
     }
   }
 
@@ -300,40 +257,7 @@ export default function ResumesPage() {
           </div>
         </DialogContent>
       </Dialog>
-      <Dialog
-        open={detailLoading || Boolean(resumeDetail)}
-        onOpenChange={(open) => {
-          if (!open) setResumeDetail(null);
-        }}
-      >
-        <DialogContent className="w-[min(94vw,72rem)] gap-0 overflow-hidden p-0 sm:max-w-5xl">
-          <DialogHeader className="border-b px-5 py-4 pr-12">
-            <DialogTitle>{resumeDetail?.name || "Resume preview"}</DialogTitle>
-            <DialogDescription>
-              {resumeDetail
-                ? `${resumeDetail.skills.length} skills · ${resumeDetail.years_of_experience ?? 0} years experience`
-                : "Loading resume..."}
-            </DialogDescription>
-          </DialogHeader>
-          {detailLoading ? (
-            <Skeleton className="m-5 h-72 w-[calc(100%-2.5rem)]" />
-          ) : resumeDetail ? (
-            <HarvardResumeView
-              resume={resumeDetail}
-              contentRef={resumePreviewRef}
-            />
-          ) : null}
-          <DialogFooter
-            className="border-t bg-background px-5 py-3"
-            showCloseButton
-          >
-            <Button onClick={downloadResumePdf} disabled={!resumeDetail}>
-              <FileDown />
-              Download PDF
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <HarvardResumeDialog resume={resumeDetail} loading={detailLoading} onOpenChange={(open) => { if (!open) setResumeDetail(null); }} />
     </div>
   );
 }
@@ -355,157 +279,6 @@ function SortableHeader({
       {label}
       <ArrowUpDown />
     </Button>
-  );
-}
-
-const HARVARD_HEADINGS = [
-  "professional summary",
-  "summary",
-  "skills",
-  "work experience",
-  "experience",
-  "projects",
-  "education",
-];
-
-function resumeSections(text: string) {
-  const sections: Record<string, string[]> = { header: [] };
-  let current = "header";
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const heading = HARVARD_HEADINGS.find(
-      (item) => item === line.toLowerCase().replace(/:$/, ""),
-    );
-    if (heading) {
-      current = heading;
-      sections[current] ??= [];
-    } else sections[current].push(line);
-  }
-  return sections;
-}
-
-function HarvardSection({
-  title,
-  children,
-}: {
-  title: string;
-  children: ReactNode;
-}) {
-  return (
-    <section>
-      <h3 className="mb-2 border-b border-black pb-0.5 text-[11px] font-bold tracking-[0.12em]">
-        {title}
-      </h3>
-      {children}
-    </section>
-  );
-}
-
-function HarvardResume({
-  resume,
-  contentRef,
-}: {
-  resume: ResumeDetail;
-  contentRef: RefObject<HTMLElement>;
-}) {
-  const sections = resumeSections(resume.resume_text || "");
-  const header = sections.header || [];
-  const summary = sections["professional summary"] || sections.summary || [];
-  const experience = sections["work experience"] || sections.experience || [];
-  const projects = sections.projects || [];
-  const education = sections.education || [];
-
-  return (
-    <div className="max-h-[65vh] overflow-y-auto bg-muted/30 p-3 sm:p-6">
-      <article
-        ref={contentRef}
-        className="mx-auto min-h-[60rem] max-w-[52rem] bg-white px-8 py-9 font-serif text-[12px] leading-[1.35] text-black shadow-sm sm:px-12"
-      >
-        <header className="mb-5 text-center">
-          <h2 className="text-xl font-bold uppercase tracking-wide">
-            {resume.name || header[0] || "Candidate"}
-          </h2>
-          {header[1] && <p className="mt-1">{header[1]}</p>}
-        </header>
-        <div className="space-y-4">
-          {education.length > 0 && (
-            <HarvardSection title="EDUCATION">
-              <div className="space-y-1">
-                {education.map((line) => (
-                  <p key={line}>{line}</p>
-                ))}
-              </div>
-            </HarvardSection>
-          )}
-          {experience.length > 0 && (
-            <HarvardSection title="EXPERIENCE">
-              <div className="space-y-3">
-                {experience.map((line) => {
-                  const [heading, ...taskParts] = line.split(":");
-                  const tasks = taskParts
-                    .join(":")
-                    .split(";")
-                    .map((task) => task.trim())
-                    .filter(Boolean);
-                  return (
-                    <div key={line}>
-                      <p className="font-bold">{heading}</p>
-                      {tasks.length > 0 && (
-                        <ul className="mt-1 list-disc space-y-0.5 pl-5">
-                          {tasks.map((task) => (
-                            <li key={task}>{task.replace(/[.;]+$/, "")}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </HarvardSection>
-          )}
-          {projects.length > 0 && (
-            <HarvardSection title="PROJECTS">
-              <div className="space-y-2">
-                {projects.map((line) => {
-                  const [name, ...description] = line.split(/\s+[—–-]\s+/);
-                  return (
-                    <div key={line}>
-                      <span className="font-bold">{name}</span>
-                      {description.length > 0 && (
-                        <span> — {description.join(" — ")}</span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </HarvardSection>
-          )}
-          {summary.length > 0 && (
-            <HarvardSection title="SUMMARY">
-              <p>{summary.join(" ")}</p>
-            </HarvardSection>
-          )}
-          <HarvardSection title="SKILLS">
-            <p>
-              {resume.skills.length
-                ? resume.skills.join(" • ")
-                : (sections.skills || []).join(" ") || "Not provided"}
-            </p>
-          </HarvardSection>
-          {!education.length &&
-            !experience.length &&
-            !projects.length &&
-            !summary.length && (
-              <HarvardSection title="PROFILE">
-                <p className="whitespace-pre-wrap">
-                  {resume.resume_text || "No extracted resume text available."}
-                </p>
-              </HarvardSection>
-            )}
-        </div>
-      </article>
-    </div>
   );
 }
 

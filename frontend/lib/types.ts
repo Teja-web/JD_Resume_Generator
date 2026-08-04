@@ -15,6 +15,7 @@ export type ResumeSummary = {
 export type ResumeDetail = ResumeSummary & {
   file_path: string;
   resume_text: string;
+  title?: string | null;
 };
 
 export type JobDescriptionSummary = {
