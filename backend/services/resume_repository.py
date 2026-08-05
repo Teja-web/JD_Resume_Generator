@@ -1,6 +1,7 @@
 from pathlib import Path
 from pgvector import Vector
 from psycopg.types.json import Jsonb
+from config import EMBEDDING_MODEL
 from database import get_connection
 from schemas import OptimizedResume, PersonalDetails, ResumeAnalysis
 def save_resume(
@@ -13,6 +14,10 @@ def save_resume(
     analysis: ResumeAnalysis,
     years_of_experience: int,
 ) -> int:
+    roles = sorted({item.title for item in analysis.work_experience if item.title})
+    locations = sorted(
+        {item.location for item in analysis.work_experience if item.location}
+    )
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
@@ -42,7 +47,9 @@ def save_resume(
                 companies = %s,
                 graduation_year = %s,
                 number_of_companies = %s,
-                years_of_experience = %s
+                years_of_experience = %s,
+                roles = %s,
+                locations = %s
             WHERE id = %s;
             """,
             (
@@ -51,6 +58,8 @@ def save_resume(
                 analysis.graduation_year,
                 len(analysis.companies),
                 years_of_experience,
+                Jsonb(roles),
+                Jsonb(locations),
                 resume_id,
             ),
         )
@@ -108,132 +117,105 @@ def get_job_description_requirements(
     return row[0] if row and row[0] else None
 
 
-def get_cached_resume_embeddings(
+def replace_resume_chunks(
     resume_id: int,
-    content_hash: str,
-    embedding_model: str,
-) -> list[dict] | None:
-    with get_connection() as conn, conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT chunk_text, embedding
-            FROM resume_requirement_embeddings
-            WHERE resume_id = %s
-              AND content_hash = %s
-              AND embedding_model = %s
-            ORDER BY chunk_index;
-            """,
-            (resume_id, content_hash, embedding_model),
-        )
-        rows = cur.fetchall()
-
-    if not rows:
-        return None
-    return [
-        {"text": row[0], "embedding": row[1].to_list()}
-        for row in rows
-    ]
-
-
-def replace_resume_embeddings(
-    resume_id: int,
-    content_hash: str,
-    embedding_model: str,
-    chunks: list[dict],
+    chunks: list[str],
+    vectors: list[list[float]],
+    hash_value: str,
+    metadata: dict,
 ) -> None:
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute(
-            "DELETE FROM resume_requirement_embeddings WHERE resume_id = %s;",
-            (resume_id,),
+        cur.execute("DELETE FROM resume_chunks WHERE resume_id = %s", (resume_id,))
+        cur.executemany(
+            """
+            INSERT INTO resume_chunks
+                (resume_id, chunk_index, chunk_text, embedding, embedding_model,
+                 content_hash, graduation_year, years_of_experience, roles,
+                 locations)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            [
+                (
+                    resume_id,
+                    index,
+                    chunk,
+                    Vector(vector),
+                    EMBEDDING_MODEL,
+                    hash_value,
+                    metadata.get("graduation_year"),
+                    metadata.get("years_of_experience"),
+                    Jsonb(metadata.get("roles", [])),
+                    Jsonb(metadata.get("locations", [])),
+                )
+                for index, (chunk, vector) in enumerate(zip(chunks, vectors))
+            ],
         )
-        if chunks:
-            cur.executemany(
-                """
-                INSERT INTO resume_requirement_embeddings
-                    (resume_id, chunk_index, chunk_text, embedding,
-                     embedding_model, content_hash)
-                VALUES (%s, %s, %s, %s, %s, %s);
-                """,
-                [
-                    (
-                        resume_id,
-                        index,
-                        chunk["text"],
-                        Vector(chunk["embedding"]),
-                        embedding_model,
-                        content_hash,
-                    )
-                    for index, chunk in enumerate(chunks)
-                ],
-            )
 
 
-def get_cached_job_requirement_embeddings(
-    job_description_id: int,
-    content_hash: str,
-    embedding_model: str,
-) -> list[dict] | None:
+def resume_chunks_are_current(resume_id: int, hash_value: str) -> bool:
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
-            SELECT canonical_name, source_text, embedding
-            FROM job_soft_requirement_embeddings
-            WHERE job_description_id = %s
-              AND content_hash = %s
-              AND embedding_model = %s
-            ORDER BY requirement_index;
+            SELECT EXISTS(
+                SELECT 1 FROM resume_chunks
+                WHERE resume_id = %s AND content_hash = %s
+                  AND embedding_model = %s
+            )
             """,
-            (job_description_id, content_hash, embedding_model),
+            (resume_id, hash_value, EMBEDDING_MODEL),
         )
-        rows = cur.fetchall()
+        return bool(cur.fetchone()[0])
 
-    if not rows:
-        return None
+
+def search_resume_chunks(
+    query_vector: list[float],
+    *,
+    limit: int,
+    graduation_years: list[int] | None = None,
+    minimum_experience: int | None = None,
+    roles: list[str] | None = None,
+    locations: list[str] | None = None,
+) -> list[dict]:
+    conditions = ["rc.embedding_model = %s"]
+    filter_parameters: list = [EMBEDDING_MODEL]
+    if graduation_years:
+        conditions.append("rc.graduation_year = ANY(%s)")
+        filter_parameters.append(graduation_years)
+    if minimum_experience is not None:
+        conditions.append("rc.years_of_experience >= %s")
+        filter_parameters.append(minimum_experience)
+    if roles:
+        conditions.append(
+            "EXISTS (SELECT 1 FROM jsonb_array_elements_text(rc.roles) value "
+            "CROSS JOIN unnest(%s::text[]) filter_value "
+            "WHERE lower(value) LIKE '%%' || lower(filter_value) || '%%')"
+        )
+        filter_parameters.append(roles)
+    if locations:
+        conditions.append(
+            "EXISTS (SELECT 1 FROM jsonb_array_elements_text(rc.locations) value "
+            "CROSS JOIN unnest(%s::text[]) filter_value "
+            "WHERE lower(value) LIKE '%%' || lower(filter_value) || '%%')"
+        )
+        filter_parameters.append(locations)
+
+    vector = Vector(query_vector)
+    parameters = [vector, *filter_parameters, vector, limit]
+    sql = f"""
+        SELECT rc.resume_id, rc.chunk_text,
+               GREATEST(0, 1 - (rc.embedding <=> %s)) AS similarity
+        FROM resume_chunks rc
+        WHERE {' AND '.join(conditions)}
+        ORDER BY rc.embedding <=> %s
+        LIMIT %s
+    """
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(sql, parameters)
+        rows = cur.fetchall()
     return [
-        {
-            "canonical_name": row[0],
-            "source_text": row[1],
-            "embedding": row[2].to_list(),
-        }
+        {"resume_id": row[0], "text": row[1], "similarity": float(row[2])}
         for row in rows
     ]
-
-
-def replace_job_requirement_embeddings(
-    job_description_id: int,
-    content_hash: str,
-    embedding_model: str,
-    requirements: list[dict],
-) -> None:
-    with get_connection() as conn, conn.cursor() as cur:
-        cur.execute(
-            """
-            DELETE FROM job_soft_requirement_embeddings
-            WHERE job_description_id = %s;
-            """,
-            (job_description_id,),
-        )
-        if requirements:
-            cur.executemany(
-                """
-                INSERT INTO job_soft_requirement_embeddings
-                    (job_description_id, requirement_index, canonical_name,
-                     source_text, embedding, embedding_model, content_hash)
-                VALUES (%s, %s, %s, %s, %s, %s, %s);
-                """,
-                [
-                    (
-                        job_description_id,
-                        index,
-                        requirement["canonical_name"],
-                        requirement["source_text"],
-                        Vector(requirement["embedding"]),
-                        embedding_model,
-                        content_hash,
-                    )
-                    for index, requirement in enumerate(requirements)
-                ],
-            )
 
 
 def update_resume_match(resume_id: int, match: str) -> None:
@@ -301,7 +283,7 @@ def get_resume(resume_id: int) -> dict | None:
             SELECT r.id, r.file_name, r.file_path, r.resume_text, r.created_at,
                    r.skills, r.companies, r.graduation_year,
                    r.number_of_companies, r.years_of_experience, r."match", u.name,
-                   r.user_id, r.masked_text
+                   r.user_id, r.masked_text, r.roles, r.locations
             FROM resumes r
             LEFT JOIN users u ON u.U_id = r.user_id
             WHERE r.id = %s;
@@ -322,7 +304,7 @@ def list_resumes() -> list[dict]:
             SELECT r.id, r.file_name, r.file_path, r.resume_text, r.created_at,
                    r.skills, r.companies, r.graduation_year,
                    r.number_of_companies, r.years_of_experience, r."match", u.name,
-                   r.user_id, r.masked_text
+                   r.user_id, r.masked_text, r.roles, r.locations
             FROM resumes r
             LEFT JOIN users u ON u.U_id = r.user_id
             ORDER BY r.id DESC;
@@ -383,4 +365,6 @@ def _resume_record(row: tuple) -> dict:
         "name": row[11],
         "user_id": row[12],
         "masked_text": row[13],
+        "roles": row[14] or [],
+        "locations": row[15] or [],
     }

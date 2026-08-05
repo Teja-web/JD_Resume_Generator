@@ -16,7 +16,6 @@ EMBEDDING_MODEL = os.getenv(
     "EMBEDDING_MODEL",
     "sentence-transformers/all-MiniLM-L6-v2",
 )
-
 EMBEDDING_CACHE_FOLDER = os.getenv(
     "EMBEDDING_CACHE_FOLDER",
     str(BASE_DIR / ".model_cache"),

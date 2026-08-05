@@ -65,7 +65,10 @@ def optimize_resume_for_job(request: ResumeOptimizationRequest):
 @router.post("/jd_resume_match", response_model=JDResumeMatchResponse)
 def jd_resume_match(request: JDResumeMatchRequest):
     try:
-        return match_resumes_to_job_description(request.job_descrption_id)
+        return match_resumes_to_job_description(
+            request.job_descrption_id,
+            request.top_k,
+        )
     except InvalidResumeError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

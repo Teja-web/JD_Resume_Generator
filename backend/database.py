@@ -15,7 +15,6 @@ def get_connection() -> Iterator[psycopg.Connection]:
         try:
             register_vector(connection)
         except psycopg.ProgrammingError:
-            # The first initialization connection creates the extension.
             pass
         yield connection
 
@@ -65,6 +64,10 @@ def initialize_database():
 
             years_of_experience INT,
 
+            roles JSONB DEFAULT '[]'::jsonb,
+
+            locations JSONB DEFAULT '[]'::jsonb,
+
             "match" VARCHAR(3) DEFAULT 'NO',
 
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -79,6 +82,16 @@ def initialize_database():
         cur.execute("""
         ALTER TABLE resumes
         ADD COLUMN IF NOT EXISTS "match" VARCHAR(3) DEFAULT 'NO';
+        """)
+
+        cur.execute("""
+        ALTER TABLE resumes
+        ADD COLUMN IF NOT EXISTS roles JSONB DEFAULT '[]'::jsonb;
+        """)
+
+        cur.execute("""
+        ALTER TABLE resumes
+        ADD COLUMN IF NOT EXISTS locations JSONB DEFAULT '[]'::jsonb;
         """)
 
         cur.execute("""
@@ -126,109 +139,31 @@ def initialize_database():
         """)
 
         cur.execute("""
-        CREATE TABLE IF NOT EXISTS resume_requirement_embeddings(
-
+        CREATE TABLE IF NOT EXISTS resume_chunks(
             id BIGSERIAL PRIMARY KEY,
-
             resume_id INT NOT NULL REFERENCES resumes(id) ON DELETE CASCADE,
-
             chunk_index INT NOT NULL,
-
             chunk_text TEXT NOT NULL,
-
             embedding VECTOR(384) NOT NULL,
-
             embedding_model TEXT NOT NULL,
-
             content_hash TEXT NOT NULL,
-
+            graduation_year INT,
+            years_of_experience INT,
+            roles JSONB NOT NULL DEFAULT '[]'::jsonb,
+            locations JSONB NOT NULL DEFAULT '[]'::jsonb,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-
             UNIQUE (resume_id, chunk_index)
-
         );
         """)
 
         cur.execute("""
-        CREATE INDEX IF NOT EXISTS idx_resume_requirement_embeddings_lookup
-        ON resume_requirement_embeddings
-            (resume_id, content_hash, embedding_model);
+        CREATE INDEX IF NOT EXISTS idx_resume_chunks_lookup
+        ON resume_chunks (resume_id, content_hash, embedding_model);
         """)
 
         cur.execute("""
-        CREATE TABLE IF NOT EXISTS job_soft_requirement_embeddings(
-
-            id BIGSERIAL PRIMARY KEY,
-
-            job_description_id INT NOT NULL
-                REFERENCES job_descriptions(id) ON DELETE CASCADE,
-
-            requirement_index INT NOT NULL,
-
-            canonical_name TEXT NOT NULL,
-
-            source_text TEXT NOT NULL,
-
-            embedding VECTOR(384) NOT NULL,
-
-            embedding_model TEXT NOT NULL,
-
-            content_hash TEXT NOT NULL,
-
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-
-            UNIQUE (job_description_id, requirement_index)
-
-        );
+        CREATE INDEX IF NOT EXISTS idx_resume_chunks_hnsw
+        ON resume_chunks USING hnsw (embedding vector_cosine_ops);
         """)
 
-        cur.execute("""
-        CREATE INDEX IF NOT EXISTS idx_job_soft_embeddings_lookup
-        ON job_soft_requirement_embeddings
-            (job_description_id, content_hash, embedding_model);
-        """)
-
-        cur.execute("""
-        DO $$
-        BEGIN
-            IF EXISTS (
-                SELECT 1
-                FROM information_schema.columns
-                WHERE table_schema = 'public'
-                  AND table_name = 'resume_requirement_embeddings'
-                  AND column_name = 'embedding'
-                  AND udt_name = '_float8'
-            ) THEN
-                ALTER TABLE resume_requirement_embeddings
-                ALTER COLUMN embedding TYPE VECTOR(384)
-                USING embedding::VECTOR(384);
-            END IF;
-
-            IF EXISTS (
-                SELECT 1
-                FROM information_schema.columns
-                WHERE table_schema = 'public'
-                  AND table_name = 'job_soft_requirement_embeddings'
-                  AND column_name = 'embedding'
-                  AND udt_name = '_float8'
-            ) THEN
-                ALTER TABLE job_soft_requirement_embeddings
-                ALTER COLUMN embedding TYPE VECTOR(384)
-                USING embedding::VECTOR(384);
-            END IF;
-        END
-        $$;
-        """)
-
-        cur.execute("""
-        CREATE INDEX IF NOT EXISTS idx_resume_embeddings_hnsw
-        ON resume_requirement_embeddings
-        USING hnsw (embedding vector_cosine_ops);
-        """)
-
-        cur.execute("""
-        CREATE INDEX IF NOT EXISTS idx_job_soft_embeddings_hnsw
-        ON job_soft_requirement_embeddings
-        USING hnsw (embedding vector_cosine_ops);
-        """)
     print("Database Initialized")

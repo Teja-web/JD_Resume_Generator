@@ -1,9 +1,6 @@
 import unittest
-from unittest.mock import patch
-
 from services.resume_service import (
     _score_hard_requirement,
-    _score_soft_requirements,
     _weighted_requirement_score,
 )
 
@@ -48,24 +45,6 @@ class HybridMatchingTests(unittest.TestCase):
         self.assertEqual(result["evidence_score"], 0)
         self.assertGreaterEqual(result["ranking_score"], 0.05)
         self.assertFalse(result["matched"])
-
-    @patch("services.resume_service.get_or_create_resume_chunks")
-    def test_soft_requirement_uses_best_embedding_evidence(self, get_chunks):
-        get_chunks.return_value = [
-            {
-                "text": "Presented technical findings to stakeholders.",
-                "embedding": [1.0, 0.0],
-            }
-        ]
-
-        result = _score_soft_requirements(
-            [{"canonical_name": "communication", "weight": 0.5}],
-            [{"embedding": [1.0, 0.0]}],
-            {"id": 1, "masked_text": "masked resume"},
-        )[0]
-        self.assertEqual(result["evidence_score"], 1.0)
-        self.assertTrue(result["matched"])
-        self.assertIn("stakeholders", result["evidence"])
 
     def test_weighted_score_uses_ranking_scores(self):
         score = _weighted_requirement_score(

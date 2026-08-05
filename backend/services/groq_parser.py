@@ -18,7 +18,7 @@ better match the job description.
 Return only one valid JSON object. It must follow the ResumeAnalysis
 Pydantic/OpenAPI schema exactly and must contain only these keys:
 professional_summary, skills, companies, graduation_year, work_experience,
-projects.
+projects. Include a work-experience location only when explicitly stated.
 
 Rules:
 - Improve the professional summary using only facts present in the resume.
@@ -95,7 +95,8 @@ return one JSON object that follows the supplied JSON Schema exactly.
 
 Classification rules:
 - hard requirements are verifiable technical skills, tools, platforms,
-  credentials, certifications, domain knowledge, or measurable experience;
+  credentials, certifications, domain knowledge, measurable experience,
+  education/graduation year, role, or work location;
 - soft requirements are behavioral or interpersonal traits such as
   communication, collaboration, leadership, problem solving, or adaptability;
 - requirement_level must be required, preferred, or nice_to_have;
@@ -103,6 +104,8 @@ Classification rules:
 - use preferred for preferred, should have, or strongly desired;
 - use nice_to_have for bonus, plus, or nice-to-have language;
 - minimum_years is only for an explicit measurable years requirement;
+- graduation_years contains only years explicitly requested by the JD, and is
+  empty when no graduation year or batch is specified;
 - category must use only the enum values in the schema;
 - preserve the exact supporting wording in source_text;
 - do not invent requirements, years, credentials, or levels;
@@ -123,6 +126,10 @@ HARD_REQUIREMENT_CATEGORIES = {
     "credential",
     "certification",
     "domain_knowledge",
+    "experience",
+    "education",
+    "role",
+    "location",
 }
 
 SOFT_REQUIREMENT_CATEGORIES = {
@@ -152,10 +159,12 @@ def _normalise_job_requirement_payload(payload: dict) -> dict:
         category = str(requirement.get("category", "")).strip().lower()
         category = REQUIREMENT_CATEGORY_ALIASES.get(category, category)
         requirement["category"] = category
+        requirement.setdefault("graduation_years", [])
 
         if category in SOFT_REQUIREMENT_CATEGORIES:
             requirement["type"] = "soft"
             requirement["minimum_years"] = None
+            requirement["graduation_years"] = []
         elif category in HARD_REQUIREMENT_CATEGORIES:
             requirement["type"] = "hard"
 

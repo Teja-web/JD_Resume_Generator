@@ -18,6 +18,7 @@
           "category",
           "requirement_level",
           "minimum_years",
+          "graduation_years",
           "weight",
           "source_text"
         ],
@@ -35,6 +36,10 @@
               "credential",
               "certification",
               "domain_knowledge",
+              "experience",
+              "education",
+              "role",
+              "location",
               "communication",
               "collaboration",
               "leadership",
@@ -47,6 +52,10 @@
             "enum": ["required", "preferred", "nice_to_have"]
           },
           "minimum_years": {"type": ["integer", "null"], "minimum": 0},
+          "graduation_years": {
+            "type": "array",
+            "items": {"type": "integer"}
+          },
           "weight": {"type": "number", "minimum": 0, "maximum": 1},
           "source_text": {"type": "string"}
         }

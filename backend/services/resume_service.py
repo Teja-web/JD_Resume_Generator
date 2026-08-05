@@ -14,13 +14,7 @@ from schemas import (
     ResumeUploadResponse,
 )
 from services.experience_calculator import calculate_years_of_experience
-from services.embedding_service import (
-    EmbeddingUnavailableError,
-    calibrated_similarity_score,
-    cosine_similarity,
-    get_or_create_resume_chunks,
-    get_or_create_soft_requirement_vectors,
-)
+from services.embedding_service import embed_text, index_resume
 from services.groq_parser import parse_optimized_resume, parse_resume
 from services.pii_masking import mask_pii
 from services.regex_extractor import extract_personal_details
@@ -35,6 +29,7 @@ from services.resume_repository import (
     link_resume_to_job_description,
     list_resumes as list_resume_records,
     save_resume,
+    search_resume_chunks,
     update_resume_match,
 )
 from services.resume_renderer import render_resume_docx, render_resume_pdf
@@ -101,12 +96,23 @@ def process_resume_upload(
             file_path.unlink()
         raise
 
+    roles = sorted({item.title for item in analysis.work_experience if item.title})
+    locations = sorted(
+        {item.location for item in analysis.work_experience if item.location}
+    )
     try:
-        get_or_create_resume_chunks(resume_id, masked_text)
+        index_resume(
+            resume_id,
+            masked_text,
+            {
+                "graduation_year": analysis.graduation_year,
+                "years_of_experience": years_of_experience,
+                "roles": roles,
+                "locations": locations,
+            },
+        )
     except Exception:
-        # The resume remains usable for deterministic hard matching. The
-        # embedding is retried lazily during a future match operation.
-        logger.exception("Could not precompute embeddings for resume %s", resume_id)
+        logger.exception("Could not index resume %s", resume_id)
 
     return ResumeUploadResponse(
         message="Resume uploaded successfully.",
@@ -142,6 +148,7 @@ def optimize_resume(resume_id: int, job_descrption_id: int):
 
 def match_resumes_to_job_description(
     job_descrption_id: int,
+    top_k: int = 10,
 ) -> JDResumeMatchResponse:
     job_description = get_job_description_text(job_descrption_id)
     if job_description is None:
@@ -153,10 +160,12 @@ def match_resumes_to_job_description(
     if requirements_payload:
         parsed_requirements = JobRequirements.model_validate(requirements_payload)
         if parsed_requirements.requirements:
+            _ensure_resume_indexes(resumes)
             return _match_resumes_with_requirements(
                 job_descrption_id,
                 resumes,
                 parsed_requirements,
+                top_k,
             )
 
     known_skills = [
@@ -182,7 +191,7 @@ def match_resumes_to_job_description(
             skills=resume.get("skills", []),
         )
         for resume in resumes
-    ]
+    ][:top_k]
 
     return JDResumeMatchResponse(
         job_descrption_id=job_descrption_id,
@@ -192,10 +201,31 @@ def match_resumes_to_job_description(
     )
 
 
+def _ensure_resume_indexes(resumes: list[dict]) -> None:
+    for resume in resumes:
+        text = resume.get("masked_text") or resume.get("resume_text") or ""
+        if not text:
+            continue
+        try:
+            index_resume(
+                resume["id"],
+                text,
+                {
+                    "graduation_year": resume.get("graduation_year"),
+                    "years_of_experience": resume.get("years_of_experience"),
+                    "roles": resume.get("roles", []),
+                    "locations": resume.get("locations", []),
+                },
+            )
+        except Exception:
+            logger.exception("Could not index resume %s", resume["id"])
+
+
 def _match_resumes_with_requirements(
     job_descrption_id: int,
     resumes: list[dict],
     payload: JobRequirements,
+    top_k: int,
 ) -> JDResumeMatchResponse:
     hard_requirements = [
         requirement.model_dump()
@@ -212,11 +242,16 @@ def _match_resumes_with_requirements(
         for requirement in hard_requirements
         if requirement["requirement_level"] == "required"
     ]
-    soft_vectors = _load_soft_requirement_vectors(
-        job_descrption_id,
+    for resume in resumes:
+        update_resume_match(resume["id"], "NO")
+    soft_search_results = _search_soft_requirements(
         soft_requirements,
+        hard_requirements,
+        top_k,
     )
-
+    if soft_requirements:
+        candidate_ids = set(soft_search_results)
+        resumes = [resume for resume in resumes if resume["id"] in candidate_ids]
     results: list[ResumeMatchResult] = []
     for resume in resumes:
         hard_scores = [
@@ -227,10 +262,9 @@ def _match_resumes_with_requirements(
             hard_scores,
             hard_requirements,
         )
-        soft_scores = _score_soft_requirements(
-            soft_requirements,
-            soft_vectors,
-            resume,
+        soft_scores = soft_search_results.get(
+            resume["id"],
+            _unscored_soft_requirements(soft_requirements),
         )
         soft_match_score = _weighted_requirement_score(
             soft_scores,
@@ -256,17 +290,17 @@ def _match_resumes_with_requirements(
             qualified = all(score["matched"] for score in required_scores)
         elif hard_requirements:
             qualified = hard_match_score >= 0.5
-        elif soft_requirements and soft_vectors is not None:
+        elif soft_requirements:
             qualified = soft_match_score >= 0.5
         else:
             qualified = False
 
-        if hard_requirements and soft_requirements and soft_vectors is not None:
+        if hard_requirements and soft_requirements:
             match_score = round(
-                (hard_match_score * 0.75) + (soft_match_score * 0.25),
+                hard_match_score * 0.75 + soft_match_score * 0.25,
                 4,
             )
-        elif soft_requirements and soft_vectors is not None:
+        elif soft_requirements:
             match_score = soft_match_score
         else:
             match_score = hard_match_score
@@ -295,6 +329,7 @@ def _match_resumes_with_requirements(
         )
 
     results.sort(key=lambda result: (-result.match_score, result.id))
+    results = results[:top_k]
     required_skills = [
         requirement["canonical_name"]
         for requirement in hard_requirements
@@ -341,6 +376,63 @@ def _score_hard_requirement(requirement: dict, resume: dict) -> dict:
     ranking_score = 0.05
     method = "no_evidence"
     evidence = None
+
+    if requirement.get("category") == "experience":
+        minimum_years = requirement.get("minimum_years")
+        actual_years = max(0, resume.get("years_of_experience") or 0)
+        evidence_score = (
+            min(actual_years / minimum_years, 1.0) if minimum_years else 1.0
+        )
+        return {
+            "type": "hard",
+            "canonical_name": canonical_name,
+            "evidence_score": round(evidence_score, 4),
+            "ranking_score": round(evidence_score, 4),
+            "matched": minimum_years is None or actual_years >= minimum_years,
+            "method": "experience_filter",
+            "evidence": f"{actual_years} years of experience",
+        }
+
+    if requirement.get("category") == "education" and requirement.get(
+        "graduation_years"
+    ):
+        years = requirement["graduation_years"]
+        actual_year = resume.get("graduation_year")
+        matched = actual_year in years
+        return {
+            "type": "hard",
+            "canonical_name": canonical_name,
+            "evidence_score": 1.0 if matched else 0.0,
+            "ranking_score": 1.0 if matched else 0.05,
+            "matched": matched,
+            "method": "graduation_year_filter",
+            "evidence": str(actual_year) if actual_year else None,
+        }
+
+    metadata_field = {
+        "role": "roles",
+        "location": "locations",
+    }.get(requirement.get("category"))
+    if metadata_field:
+        values = resume.get(metadata_field, [])
+        matched_value = next(
+            (
+                value
+                for value in values
+                if canonical_name in canonical_requirement_name(value)
+                or canonical_requirement_name(value) in canonical_name
+            ),
+            None,
+        )
+        return {
+            "type": "hard",
+            "canonical_name": canonical_name,
+            "evidence_score": 1.0 if matched_value else 0.0,
+            "ranking_score": 1.0 if matched_value else 0.05,
+            "matched": bool(matched_value),
+            "method": f"{requirement['category']}_filter",
+            "evidence": matched_value,
+        }
 
     if canonical_name in resume_skills:
         evidence_score = 1.0
@@ -409,69 +501,89 @@ def _score_hard_requirement(requirement: dict, resume: dict) -> dict:
     }
 
 
-def _load_soft_requirement_vectors(
-    job_description_id: int,
-    soft_requirements: list[dict],
-) -> list[dict] | None:
-    if not soft_requirements:
-        return []
-    try:
-        return get_or_create_soft_requirement_vectors(
-            job_description_id,
-            soft_requirements,
-        )
-    except EmbeddingUnavailableError:
-        return None
-
-
-def _score_soft_requirements(
+def _search_soft_requirements(
     requirements: list[dict],
-    requirement_vectors: list[dict] | None,
-    resume: dict,
-) -> list[dict]:
+    hard_requirements: list[dict],
+    top_k: int,
+) -> dict[int, list[dict]]:
     if not requirements:
-        return []
-    if requirement_vectors is None:
-        return _embedding_unavailable_scores(requirements)
+        return {}
 
-    masked_text = resume.get("masked_text") or resume.get("resume_text") or ""
-    try:
-        resume_chunks = get_or_create_resume_chunks(resume["id"], masked_text)
-    except EmbeddingUnavailableError:
-        return _embedding_unavailable_scores(requirements)
+    required_filters = [
+        requirement
+        for requirement in hard_requirements
+        if requirement.get("requirement_level") == "required"
+    ]
+    graduation_years = sorted(
+        {
+            year
+            for requirement in required_filters
+            if requirement.get("category") == "education"
+            for year in requirement.get("graduation_years", [])
+        }
+    )
+    experience_values = [
+        requirement["minimum_years"]
+        for requirement in required_filters
+        if requirement.get("category") == "experience"
+        and requirement.get("minimum_years") is not None
+    ]
+    roles = [
+        requirement["name"]
+        for requirement in required_filters
+        if requirement.get("category") == "role"
+    ]
+    locations = [
+        requirement["name"]
+        for requirement in required_filters
+        if requirement.get("category") == "location"
+    ]
 
-    scores: list[dict] = []
-    for requirement, embedded_requirement in zip(
-        requirements,
-        requirement_vectors,
-    ):
-        best_similarity = -1.0
-        best_evidence = None
-        for chunk in resume_chunks:
-            similarity = cosine_similarity(
-                embedded_requirement["embedding"],
-                chunk["embedding"],
-            )
-            if similarity > best_similarity:
-                best_similarity = similarity
-                best_evidence = chunk["text"]
-
-        score = calibrated_similarity_score(best_similarity)
-        scores.append(
-            {
-                "type": "soft",
-                "canonical_name": requirement["canonical_name"],
-                "evidence_score": score,
-                "ranking_score": score,
-                "matched": score >= 0.5,
-                "method": "embedding_cosine",
-                "evidence": best_evidence,
-            }
+    per_resume: dict[int, dict[str, dict]] = {}
+    for requirement in requirements:
+        query = f"{requirement['name']}. {requirement['source_text']}"
+        rows = search_resume_chunks(
+            embed_text(query),
+            limit=max(500, top_k * 50),
+            graduation_years=graduation_years or None,
+            minimum_experience=max(experience_values) if experience_values else None,
+            roles=roles or None,
+            locations=locations or None,
         )
-    return scores
+        canonical_name = requirement["canonical_name"]
+        for row in rows:
+            score = _calibrate_similarity(row["similarity"])
+            current = per_resume.setdefault(row["resume_id"], {}).get(
+                canonical_name
+            )
+            if current is None or score > current["ranking_score"]:
+                per_resume[row["resume_id"]][canonical_name] = {
+                    "type": "soft",
+                    "canonical_name": canonical_name,
+                    "evidence_score": score,
+                    "ranking_score": score,
+                    "matched": score >= 0.5,
+                    "method": "pgvector_cosine",
+                    "evidence": row["text"],
+                }
+
+    return {
+        resume_id: [
+            scores.get(
+                requirement["canonical_name"],
+                _unscored_soft_requirements([requirement])[0],
+            )
+            for requirement in requirements
+        ]
+        for resume_id, scores in per_resume.items()
+    }
 
 
-def _embedding_unavailable_scores(requirements: list[dict]) -> list[dict]:
+def _calibrate_similarity(similarity: float) -> float:
+    return round(max(0.0, min(1.0, (similarity - 0.2) / 0.55)), 4)
+
+
+def _unscored_soft_requirements(requirements: list[dict]) -> list[dict]:
     return [
         {
             "type": "soft",
@@ -479,7 +591,7 @@ def _embedding_unavailable_scores(requirements: list[dict]) -> list[dict]:
             "evidence_score": 0,
             "ranking_score": 0,
             "matched": False,
-            "method": "embedding_unavailable",
+            "method": "not_scored",
             "evidence": None,
         }
         for requirement in requirements

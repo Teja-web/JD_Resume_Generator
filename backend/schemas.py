@@ -13,6 +13,7 @@ class PersonalDetails(BaseModel):
 class WorkExperience(BaseModel):
     company: str | None = None
     title: str | None = None
+    location: str | None = None
     start_date: str | None = None
     end_date: str | None = None
     bullets: list[str] = Field(default_factory=list)
@@ -89,6 +90,10 @@ HardRequirementCategory = Literal[
     "credential",
     "certification",
     "domain_knowledge",
+    "experience",
+    "education",
+    "role",
+    "location",
 ]
 
 SoftRequirementCategory = Literal[
@@ -107,6 +112,10 @@ RequirementCategory = Literal[
     "credential",
     "certification",
     "domain_knowledge",
+    "experience",
+    "education",
+    "role",
+    "location",
     "communication",
     "collaboration",
     "leadership",
@@ -125,6 +134,7 @@ class JobRequirement(BaseModel):
     category: RequirementCategory
     requirement_level: RequirementLevel
     minimum_years: int | None = None
+    graduation_years: list[int] = Field(default_factory=list)
     weight: float = Field(ge=0, le=1)
     source_text: str
 
@@ -138,6 +148,10 @@ class JobRequirement(BaseModel):
             "credential",
             "certification",
             "domain_knowledge",
+            "experience",
+            "education",
+            "role",
+            "location",
         }
         soft_categories = {
             "communication",
@@ -185,6 +199,7 @@ class ResumeOptimizationRequest(BaseModel):
 
 class JDResumeMatchRequest(BaseModel):
     job_descrption_id: int
+    top_k: int = Field(default=10, ge=1, le=100)
 
 
 class RequirementMatchDetail(BaseModel):
@@ -235,6 +250,8 @@ class ResumeSummary(BaseModel):
     graduation_year: int | None = None
     number_of_companies: int | None = None
     years_of_experience: int | None = None
+    roles: list[str] = Field(default_factory=list)
+    locations: list[str] = Field(default_factory=list)
     match: str = "NO"
 
 
