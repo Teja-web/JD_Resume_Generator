@@ -86,6 +86,7 @@ export default function MatcherPage() {
   const [jds, setJds] = useState<JobDescriptionSummary[]>([]);
   const [resumes, setResumes] = useState<ResumeSummary[]>([]);
   const [jdId, setJdId] = useState("");
+  const [topK, setTopK] = useState(10);
   const [response, setResponse] = useState<MatchResponse | null>(null);
   const [candidates, setCandidates] = useState<DerivedCandidate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -131,36 +132,34 @@ export default function MatcherPage() {
     setResponse(null);
     setCandidates([]);
     try {
-      const match = await api.matchResumes(Number(selectedJdId));
+      const match = await api.matchResumes(Number(selectedJdId), topK);
       const freshResumes = await api.getResumes();
       const required = match.required_skills || [];
-      const yesMap = new Map(
-        match.matching_resumes.map((candidate) => [candidate.id, candidate]),
-      );
-      const derived = freshResumes.map((resume) => {
+      const resumeMap = new Map(freshResumes.map((resume) => [resume.id, resume]));
+      const derived = match.matching_resumes.flatMap((result) => {
+        const resume = resumeMap.get(result.id);
+        if (!resume) return [];
         const matchedSkills = compareSkills(
           required,
-          yesMap.get(resume.id)?.skills || resume.skills || [],
+          result.skills || resume.skills || [],
         );
         const missingSkills = required.filter(
           (skill) => !matchedSkills.includes(skill),
         );
-        const qualified = yesMap.get(resume.id)?.match === "YES";
-        return {
+        const qualified = result.match === "YES";
+        return [{
           ...resume,
           matchedSkills,
           missingSkills,
-          matchPercent: required.length
-            ? Math.round((matchedSkills.length / required.length) * 100)
-            : 0,
+          matchPercent: Math.round(result.match_score * 100),
           qualified,
-        };
+        }];
       });
       setResponse(match);
       setResumes(freshResumes);
       setCandidates(derived);
       toast.success(
-        `Scanned ${freshResumes.length} candidate${freshResumes.length === 1 ? "" : "s"}`,
+        `Returned ${derived.length} candidate${derived.length === 1 ? "" : "s"}`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Matching failed");
@@ -270,6 +269,19 @@ export default function MatcherPage() {
                 </SelectContent>
               </Select>
             )}
+          </div>
+          <div className="w-full space-y-2 md:w-28">
+            <Label htmlFor="top-k">Top resumes</Label>
+            <Input
+              id="top-k"
+              type="number"
+              min={1}
+              max={100}
+              value={topK}
+              onChange={(event) =>
+                setTopK(Math.max(1, Math.min(100, Number(event.target.value) || 1)))
+              }
+            />
           </div>
           <Button
             onClick={() => runMatch()}

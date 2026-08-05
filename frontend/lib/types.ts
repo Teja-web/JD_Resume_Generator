@@ -9,6 +9,8 @@ export type ResumeSummary = {
   graduation_year?: number | null;
   number_of_companies?: number | null;
   years_of_experience?: number | null;
+  roles: string[];
+  locations: string[];
   match: "YES" | "NO" | string;
 };
 
@@ -77,6 +79,20 @@ export type MatchResponse = {
     match: string;
     matched_skills: number;
     skills: string[];
+    match_score: number;
+    hard_match_score: number;
+    soft_match_score: number;
+    matched_requirements: string[];
+    missing_requirements: string[];
+    requirement_scores: Array<{
+      type: "hard" | "soft";
+      canonical_name: string;
+      evidence_score: number;
+      ranking_score: number;
+      matched: boolean;
+      method: string;
+      evidence?: string | null;
+    }>;
   }>;
 };
 

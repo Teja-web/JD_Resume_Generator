@@ -96,11 +96,14 @@ export const api = {
         job_descrption_id: jobDescriptionId,
       }),
     }),
-  matchResumes: (jobDescriptionId: number) =>
+  matchResumes: (jobDescriptionId: number, topK: number) =>
     request<MatchResponse>("/jd_resume_match", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ job_descrption_id: jobDescriptionId }),
+      body: JSON.stringify({
+        job_descrption_id: jobDescriptionId,
+        top_k: topK,
+      }),
     }),
 };
 
