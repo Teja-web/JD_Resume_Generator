@@ -3,9 +3,12 @@ import shutil
 import uuid
 from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from pgvector import Vector
 from psycopg.types.json import Jsonb
+from config import EMBEDDING_MODEL
 from database import get_connection
 from schemas import JobDescriptionDetail, JobDescriptionSummary
+from services.embedding_service import content_hash, embed_text
 from services.groq_parser import parse_job_description
 from services.resume_parse import extract_text
 
@@ -43,6 +46,7 @@ async def add_job_description(file: UploadFile = File(...)):
 
         job_id = f"jd_{uuid.uuid4().hex[:12]}"
         requirements = parse_job_description(jd_text, job_id)
+        jd_embedding = embed_text(jd_text)
 
         with get_connection() as conn, conn.cursor() as cur:
             cur.execute(
@@ -52,10 +56,16 @@ async def add_job_description(file: UploadFile = File(...)):
                     file_name,
                     file_path,
                     jd_text,
-                    requirements
+                    requirements,
+                    jd_embedding,
+                    embedding_model,
+                    embedding_content_hash
                 )
                 VALUES
                 (
+                    %s,
+                    %s,
+                    %s,
                     %s,
                     %s,
                     %s,
@@ -68,6 +78,9 @@ async def add_job_description(file: UploadFile = File(...)):
                     str(filepath),
                     jd_text,
                     Jsonb(requirements.model_dump(mode="json")),
+                    Vector(jd_embedding),
+                    EMBEDDING_MODEL,
+                    content_hash(jd_text),
                 )
             )
 

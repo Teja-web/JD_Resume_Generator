@@ -91,7 +91,17 @@ def _load_model():
 
         cache = Path(EMBEDDING_CACHE_FOLDER)
         cache.mkdir(parents=True, exist_ok=True)
-        _model = SentenceTransformer(EMBEDDING_MODEL, cache_folder=str(cache))
+        try:
+            _model = SentenceTransformer(
+                EMBEDDING_MODEL,
+                cache_folder=str(cache),
+                local_files_only=True,
+            )
+        except Exception:
+            _model = SentenceTransformer(
+                EMBEDDING_MODEL,
+                cache_folder=str(cache),
+            )
     except Exception as exc:
         raise EmbeddingUnavailableError(
             f"Could not load embedding model {EMBEDDING_MODEL}"

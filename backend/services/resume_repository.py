@@ -117,6 +117,49 @@ def get_job_description_requirements(
     return row[0] if row and row[0] else None
 
 
+def get_job_description_embedding(
+    job_descrption_id: int,
+    hash_value: str,
+) -> list[float] | None:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT jd_embedding
+            FROM job_descriptions
+            WHERE id = %s
+              AND embedding_model = %s
+              AND embedding_content_hash = %s;
+            """,
+            (job_descrption_id, EMBEDDING_MODEL, hash_value),
+        )
+        row = cur.fetchone()
+
+    return row[0].to_list() if row and row[0] is not None else None
+
+
+def save_job_description_embedding(
+    job_descrption_id: int,
+    vector: list[float],
+    hash_value: str,
+) -> None:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE job_descriptions
+            SET jd_embedding = %s,
+                embedding_model = %s,
+                embedding_content_hash = %s
+            WHERE id = %s;
+            """,
+            (
+                Vector(vector),
+                EMBEDDING_MODEL,
+                hash_value,
+                job_descrption_id,
+            ),
+        )
+
+
 def replace_resume_chunks(
     resume_id: int,
     chunks: list[str],
@@ -212,6 +255,48 @@ def search_resume_chunks(
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(sql, parameters)
         rows = cur.fetchall()
+    return [
+        {"resume_id": row[0], "text": row[1], "similarity": float(row[2])}
+        for row in rows
+    ]
+
+
+def search_best_resume_chunks_per_resume(
+    query_vector: list[float],
+    *,
+    chunks_per_resume: int = 3,
+) -> list[dict]:
+    vector = Vector(query_vector)
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT resume_set.resume_id, nearest.chunk_text, nearest.similarity
+            FROM (
+                SELECT DISTINCT resume_id
+                FROM resume_chunks
+                WHERE embedding_model = %s
+            ) AS resume_set
+            CROSS JOIN LATERAL (
+                SELECT rc.chunk_text,
+                       GREATEST(0, 1 - (rc.embedding <=> %s)) AS similarity
+                FROM resume_chunks rc
+                WHERE rc.resume_id = resume_set.resume_id
+                  AND rc.embedding_model = %s
+                ORDER BY rc.embedding <=> %s
+                LIMIT %s
+            ) AS nearest
+            ORDER BY nearest.similarity DESC;
+            """,
+            (
+                EMBEDDING_MODEL,
+                vector,
+                EMBEDDING_MODEL,
+                vector,
+                chunks_per_resume,
+            ),
+        )
+        rows = cur.fetchall()
+
     return [
         {"resume_id": row[0], "text": row[1], "similarity": float(row[2])}
         for row in rows

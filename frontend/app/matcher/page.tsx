@@ -139,13 +139,23 @@ export default function MatcherPage() {
       const derived = match.matching_resumes.flatMap((result) => {
         const resume = resumeMap.get(result.id);
         if (!resume) return [];
-        const matchedSkills = compareSkills(
-          required,
-          result.skills || resume.skills || [],
+        const hasRequirementScores = result.requirement_scores?.length > 0;
+        const matchedRequirementNames = new Set(
+          (result.matched_requirements || []).map(normalize),
         );
-        const missingSkills = required.filter(
-          (skill) => !matchedSkills.includes(skill),
+        const missingRequirementNames = new Set(
+          (result.missing_requirements || []).map(normalize),
         );
+        const matchedSkills = hasRequirementScores
+          ? required.filter((skill) =>
+              matchedRequirementNames.has(normalize(skill)),
+            )
+          : compareSkills(required, result.skills || resume.skills || []);
+        const missingSkills = hasRequirementScores
+          ? required.filter((skill) =>
+              missingRequirementNames.has(normalize(skill)),
+            )
+          : required.filter((skill) => !matchedSkills.includes(skill));
         const qualified = result.match === "YES";
         return [{
           ...resume,

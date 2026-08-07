@@ -107,6 +107,12 @@ def initialize_database():
 
             requirements JSONB,
 
+            jd_embedding VECTOR(384),
+
+            embedding_model TEXT,
+
+            embedding_content_hash TEXT,
+
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 
         );
@@ -115,6 +121,21 @@ def initialize_database():
         cur.execute("""
         ALTER TABLE job_descriptions
         ADD COLUMN IF NOT EXISTS requirements JSONB;
+        """)
+
+        cur.execute("""
+        ALTER TABLE job_descriptions
+        ADD COLUMN IF NOT EXISTS jd_embedding VECTOR(384);
+        """)
+
+        cur.execute("""
+        ALTER TABLE job_descriptions
+        ADD COLUMN IF NOT EXISTS embedding_model TEXT;
+        """)
+
+        cur.execute("""
+        ALTER TABLE job_descriptions
+        ADD COLUMN IF NOT EXISTS embedding_content_hash TEXT;
         """)
 
         cur.execute("""

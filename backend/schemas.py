@@ -133,6 +133,7 @@ class JobRequirement(BaseModel):
     canonical_name: str
     category: RequirementCategory
     requirement_level: RequirementLevel
+    alternative_group: str | None = None
     minimum_years: int | None = None
     graduation_years: list[int] = Field(default_factory=list)
     weight: float = Field(ge=0, le=1)
@@ -141,19 +142,19 @@ class JobRequirement(BaseModel):
     @model_validator(mode="after")
     def validate_category(self):
         hard_categories = {
+            "domain_knowledge",
+            "experience",
+            "education",
+        }
+        soft_categories = {
             "programming_language",
             "framework",
             "tool",
             "platform",
             "credential",
             "certification",
-            "domain_knowledge",
-            "experience",
-            "education",
             "role",
             "location",
-        }
-        soft_categories = {
             "communication",
             "collaboration",
             "leadership",
@@ -223,6 +224,7 @@ class ResumeMatchResult(BaseModel):
     missing_requirements: list[str] = Field(default_factory=list)
     hard_match_score: float = 0
     soft_match_score: float = 0
+    semantic_score: float = 0
     requirement_scores: list[RequirementMatchDetail] = Field(default_factory=list)
 
 

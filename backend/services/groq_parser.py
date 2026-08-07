@@ -94,15 +94,24 @@ Extract only requirements explicitly supported by the job description and
 return one JSON object that follows the supplied JSON Schema exactly.
 
 Classification rules:
-- hard requirements are verifiable technical skills, tools, platforms,
-  credentials, certifications, domain knowledge, measurable experience,
-  education/graduation year, role, or work location;
-- soft requirements are behavioral or interpersonal traits such as
-  communication, collaboration, leadership, problem solving, or adaptability;
+- hard requirements are only domain knowledge, measurable experience, and
+  education/graduation-year requirements; these use structured matching;
+- soft requirements use semantic vector matching and include programming
+  languages, frameworks, tools, platforms, credentials, certifications,
+  roles, locations, communication, collaboration, leadership, problem
+  solving, and adaptability;
 - requirement_level must be required, preferred, or nice_to_have;
 - use required for words such as required, must, or mandatory;
 - use preferred for preferred, should have, or strongly desired;
 - use nice_to_have for bonus, plus, or nice-to-have language;
+- when the JD says "at least one", "one of", "any one", "either", or lists
+  alternatives joined by "or", put all alternatives in the same
+  alternative_group value; do not treat every alternative as independently
+  mandatory. Use null when the requirement is not part of an alternative
+  group;
+- examples introduced only by "e.g." are not automatically separate
+  requirements unless the JD makes the example list a choice or explicitly
+  requires each item;
 - minimum_years is only for an explicit measurable years requirement;
 - graduation_years contains only years explicitly requested by the JD, and is
   empty when no graduation year or batch is specified;
@@ -119,20 +128,20 @@ Return no markdown, explanations, or additional keys.
 
 
 HARD_REQUIREMENT_CATEGORIES = {
+    "domain_knowledge",
+    "experience",
+    "education",
+}
+
+SOFT_REQUIREMENT_CATEGORIES = {
     "programming_language",
     "framework",
     "tool",
     "platform",
     "credential",
     "certification",
-    "domain_knowledge",
-    "experience",
-    "education",
     "role",
     "location",
-}
-
-SOFT_REQUIREMENT_CATEGORIES = {
     "communication",
     "collaboration",
     "leadership",
@@ -141,12 +150,17 @@ SOFT_REQUIREMENT_CATEGORIES = {
 }
 
 REQUIREMENT_CATEGORY_ALIASES = {
-    "problem-solving": "problem_solving",
-    "problem solving": "problem_solving",
+    "database": "domain_knowledge",
+    "databases": "domain_knowledge",
+    "database_concepts": "domain_knowledge",
+    "performance": "domain_knowledge",
+    "performance_optimization": "domain_knowledge",
+    "code_quality": "domain_knowledge",
+    "software_quality": "domain_knowledge",
 }
 
 
-def _normalise_job_requirement_payload(payload: dict) -> dict:
+def normalise_job_requirement_payload(payload: dict) -> dict:
     """Repair category/type mismatches before strict Pydantic validation."""
     requirements = payload.get("requirements")
     if not isinstance(requirements, list):
@@ -156,10 +170,19 @@ def _normalise_job_requirement_payload(payload: dict) -> dict:
         if not isinstance(requirement, dict):
             continue
 
-        category = str(requirement.get("category", "")).strip().lower()
+        category = "_".join(
+            str(requirement.get("category", ""))
+            .strip()
+            .lower()
+            .replace("-", " ")
+            .split()
+        )
         category = REQUIREMENT_CATEGORY_ALIASES.get(category, category)
+        if category not in HARD_REQUIREMENT_CATEGORIES | SOFT_REQUIREMENT_CATEGORIES:
+            category = "domain_knowledge"
         requirement["category"] = category
         requirement.setdefault("graduation_years", [])
+        requirement.setdefault("alternative_group", None)
 
         if category in SOFT_REQUIREMENT_CATEGORIES:
             requirement["type"] = "soft"
@@ -168,7 +191,43 @@ def _normalise_job_requirement_payload(payload: dict) -> dict:
         elif category in HARD_REQUIREMENT_CATEGORIES:
             requirement["type"] = "hard"
 
+    _infer_legacy_alternative_groups(requirements)
+
     return payload
+
+
+def _infer_legacy_alternative_groups(requirements: list) -> None:
+    """Backfill groups for JDs parsed before alternative_group was added."""
+    grouped: dict[str, list[dict]] = {}
+    for requirement in requirements:
+        if not isinstance(requirement, dict):
+            continue
+        if requirement.get("alternative_group"):
+            continue
+        source_text = str(requirement.get("source_text") or "").strip()
+        if source_text:
+            grouped.setdefault(source_text, []).append(requirement)
+
+    group_number = 1
+    for source_text, source_requirements in grouped.items():
+        if len(source_requirements) < 2:
+            continue
+        lowered = source_text.lower()
+        has_choice_marker = any(
+            marker in lowered
+            for marker in (
+                "at least one",
+                "one of",
+                "any one",
+                "either",
+            )
+        ) or " or " in lowered
+        if not has_choice_marker:
+            continue
+        group_name = f"legacy_alternative_{group_number}"
+        group_number += 1
+        for requirement in source_requirements:
+            requirement["alternative_group"] = group_name
 
 
 def _request_json(
@@ -262,7 +321,7 @@ def parse_job_description(
         },
         primary_text_label="JOB DESCRIPTION TEXT",
     )
-    payload = _normalise_job_requirement_payload(json.loads(content))
+    payload = normalise_job_requirement_payload(json.loads(content))
     parsed = JobRequirements.model_validate(payload)
 
     for requirement in parsed.requirements:

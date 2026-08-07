@@ -82,6 +82,7 @@ export type MatchResponse = {
     match_score: number;
     hard_match_score: number;
     soft_match_score: number;
+    semantic_score: number;
     matched_requirements: string[];
     missing_requirements: string[];
     requirement_scores: Array<{

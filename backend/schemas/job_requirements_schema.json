@@ -17,6 +17,7 @@
           "canonical_name",
           "category",
           "requirement_level",
+          "alternative_group",
           "minimum_years",
           "graduation_years",
           "weight",
@@ -50,6 +51,9 @@
           "requirement_level": {
             "type": "string",
             "enum": ["required", "preferred", "nice_to_have"]
+          },
+          "alternative_group": {
+            "type": ["string", "null"]
           },
           "minimum_years": {"type": ["integer", "null"], "minimum": 0},
           "graduation_years": {
